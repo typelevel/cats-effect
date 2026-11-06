@@ -766,6 +766,16 @@ private final class IOFiber[A](
           conts = ByteStack.push(conts, OnCancelK)
 
           /*
+           * Record the finalizing state at the *suspension* point, which may be
+           * in a different finalizer scope than the cont itself. This must be
+           * written before publishing "waiting", or a racing `cb` could see a
+           * stale value from an earlier `get` and drop the wakeup.
+           */
+          if (state.get() eq null) {
+            state.wasFinalizing = finalizing
+          }
+
+          /*
            * Confirm the state is initial before updating `wasFinalizing`. If it
            * is not, it must be 'result'.
            *

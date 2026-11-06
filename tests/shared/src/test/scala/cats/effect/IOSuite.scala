@@ -1367,6 +1367,15 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
     } yield assert(outcome.isSuccess, s"racing fiber was unable to complete, was $outcome")
   }
 
+  real("racePair - nested timeouts racing completion never hang") {
+    IO.sleep(1.nanosecond)
+      .timeout(1.nanosecond)
+      .timeout(1.nanosecond)
+      .attempt
+      .void
+      .replicateA_(if (isJVM) 1000 else 5)
+  }
+
   // a second `get` in a finalizer must not miss a callback that races with cancelation
   real("cont - second get in onCancel finalizer does not hang") {
     val cont = IO.cont[Unit, Unit](new Cont[IO, Unit, Unit] {
