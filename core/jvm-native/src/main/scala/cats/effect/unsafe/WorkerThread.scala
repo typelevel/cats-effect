@@ -429,11 +429,16 @@ private[effect] final class WorkerThread[P <: AnyRef](
         // update the current time
         now = System.nanoTime()
 
-        // First try to steal some expired timers.
-        val stoleTimers = pool.stealTimers(now, rnd)
-
-        // Try stealing fibers from other worker threads.
+        // First try stealing fibers from other worker threads. This must happen
+        // while the local queue is still empty: `stealInto` only steals into a
+        // queue that is at most half full, and the external queue fallback
+        // enqueues a whole batch.
         val fiber = pool.stealFromOtherWorkerThread(index, rnd, self)
+
+        // Then try to steal some expired timers. Their callbacks may resume
+        // fibers onto the local queue, which spills to the external queue if
+        // it overflows.
+        val stoleTimers = pool.stealTimers(now, rnd)
 
         if (stoleTimers || (fiber ne null)) {
           // Successful steal. Announce that the current thread is no longer
@@ -533,11 +538,16 @@ private[effect] final class WorkerThread[P <: AnyRef](
         // update the current time
         now = System.nanoTime()
 
-        // First try to steal some expired timers.
-        val stoleTimers = pool.stealTimers(now, rnd)
-
-        // Try stealing fibers from other worker threads.
+        // First try stealing fibers from other worker threads. This must happen
+        // while the local queue is still empty: `stealInto` only steals into a
+        // queue that is at most half full, and the external queue fallback
+        // enqueues a whole batch.
         val fiber = pool.stealFromOtherWorkerThread(index, rnd, self)
+
+        // Then try to steal some expired timers. Their callbacks may resume
+        // fibers onto the local queue, which spills to the external queue if
+        // it overflows.
+        val stoleTimers = pool.stealTimers(now, rnd)
 
         if (stoleTimers || (fiber ne null)) {
           // Successful steal. Announce that the current thread is no longer
