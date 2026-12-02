@@ -26,6 +26,9 @@ import java.nio.channels.SelectionKey._
 
 class SelectorSuite extends BaseSuite {
 
+  // The concurrent-close stress test has 2000 sleeps, which can each take ~16 ms on Windows.
+  override def executionTimeout: FiniteDuration = 60.seconds
+
   def mkPipe: Resource[IO, Pipe] =
     Resource
       .eval(Selector.get)
