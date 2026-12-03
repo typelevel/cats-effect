@@ -169,6 +169,14 @@ trait IOApp {
   protected def runtimeConfig: unsafe.IORuntimeConfig = unsafe.IORuntimeConfig()
 
   /**
+   * The [[cats.effect.unsafe.FiberHooks FiberHooks]] installed on the [[runtime]] which will
+   * evaluate the [[cats.effect.IO IO]] produced by `run`, composed in order. Hooks are only
+   * called when the JVM runs with `-Dcats.effect.fiberHooks=true`; they are not supported on
+   * Scala.js and Scala Native. Ignored if [[runtime]] is overridden.
+   */
+  protected def fiberHooks: List[unsafe.FiberHooks] = Nil
+
+  /**
    * Configures the action to perform when unhandled errors are caught by the runtime. By
    * default, this simply delegates to [[cats.effect.std.Console!.printStackTrace]]. It is safe
    * to perform any `IO` action within this handler; it will not block the progress of the
@@ -209,12 +217,14 @@ trait IOApp {
         val compute = IORuntime.createBatchingMacrotaskExecutor(reportFailure = t =>
           reportFailure(t).unsafeRunAndForgetWithoutCallback()(runtime))
 
-        IORuntime(
+        val rt = IORuntime(
           compute,
           compute,
           IORuntime.defaultScheduler,
           () => IORuntime.resetGlobal(),
           runtimeConfig)
+        IOFiber.installFiberHooks(rt, fiberHooks)
+        rt
       }
 
       _runtime = IORuntime.global

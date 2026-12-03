@@ -58,6 +58,9 @@ final class IORuntime private[unsafe] (
   private[effect] val enhancedExceptions: Boolean = config.enhancedExceptions
   private[effect] val traceBufferLogSize: Int = config.traceBufferLogSize
 
+  /* installed before the runtime runs any fiber, see `IOFiber.installFiberHooks` */
+  private[effect] var fiberHooks: FiberHooks = null
+
   /**
    * Obtains a snapshot of the fibers currently live on the [[IORuntime]] which this fiber
    * monitor instance belongs to.

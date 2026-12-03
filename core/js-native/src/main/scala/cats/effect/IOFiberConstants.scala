@@ -48,6 +48,8 @@ private object IOFiberConstants {
 
   final val TrackFiberContext = false
 
+  final val FiberHooksEnabled = false
+
   @nowarn212
   @inline def isVirtualThread(t: Thread): Boolean = false
 }

@@ -73,6 +73,7 @@ private final class IOFiber[A](
     rt: IORuntime
 ) extends IOFiberPlatform[A]
     with FiberIO[A]
+    with FiberLocals
     with Runnable {
   /* true when fiber blocking (ensures that we only unblock *once*) */
   suspended: AtomicBoolean =>
@@ -108,11 +109,20 @@ private final class IOFiber[A](
 
   def getLocalState(): IOLocalState = localState
 
-  def setLocalState(s: IOLocalState): Unit = localState = s
+  def setLocalState(s: IOLocalState): Unit = {
+    val changed = s ne localState
+    localState = s
+    if (FiberHooksEnabled && changed) hooksLocalsChange()
+  }
+
+  def getLocal[B](local: IOLocal[B]): B = local.getOrDefault(localState)
 
   override def run(): Unit = {
     // insert a read barrier after every async boundary
     readBarrier()
+
+    val hooks = if (FiberHooksEnabled) runtime.fiberHooks else null
+    val hooksToken = if (hooks ne null) hooksResume(hooks) else null
 
     if (TrackFiberContext) {
       IOFiber.setCurrentIOFiber(this)
@@ -130,8 +140,38 @@ private final class IOFiber[A](
       case 8 => () // DoneR
     }
 
+    if (hooks ne null) hooksSuspend(hooks, hooksToken)
+
     if (TrackFiberContext) {
       IOFiber.setCurrentIOFiber(null)
+    }
+  }
+
+  /* fiber hooks, only called when `FiberHooksEnabled`; a throwing hook is reported, not propagated */
+
+  private[this] def hooksResume(hooks: FiberHooks): AnyRef =
+    try hooks.onResume(this)
+    catch {
+      case t if UnsafeNonFatal(t) =>
+        runtime.compute.reportFailure(t)
+        HookResumeFailed
+    }
+
+  private[this] def hooksSuspend(hooks: FiberHooks, token: AnyRef): Unit =
+    if (token ne HookResumeFailed) {
+      try hooks.onSuspend(token)
+      catch {
+        case t if UnsafeNonFatal(t) => runtime.compute.reportFailure(t)
+      }
+    }
+
+  private[this] def hooksLocalsChange(): Unit = {
+    val hooks = runtime.fiberHooks
+    if (hooks ne null) {
+      try hooks.onLocalsChange(this)
+      catch {
+        case t if UnsafeNonFatal(t) => runtime.compute.reportFailure(t)
+      }
     }
   }
 
@@ -1059,7 +1099,9 @@ private final class IOFiber[A](
           val cur = cur0.asInstanceOf[Local[Any]]
 
           val (nextLocalState, value) = cur.f(localState)
+          val changed = nextLocalState ne localState
           localState = nextLocalState
+          if (FiberHooksEnabled && changed) hooksLocalsChange()
           runLoop(succeeded(value, 0), nextCancelation, nextAutoCede)
 
         case 23 =>
@@ -1576,6 +1618,25 @@ private object IOFiber {
   @static private[IOFiber] val TypeBlocking = Sync.Type.Blocking
   @static private[IOFiber] val OutcomeCanceled = Outcome.Canceled()
   @static private[effect] val RightUnit = Right(())
+  @static private[IOFiber] val HookResumeFailed: AnyRef = new AnyRef
+
+  @static private[this] val fiberHooksWarned = new AtomicBoolean(false)
+
+  /**
+   * Installs `hooks` on `runtime`, composed into a single instance. Must be called before the
+   * runtime runs any fiber.
+   */
+  private[effect] def installFiberHooks(runtime: IORuntime, hooks: List[FiberHooks]): Unit =
+    if (hooks.nonEmpty) {
+      if (!IOFiberConstants.FiberHooksEnabled && fiberHooksWarned.compareAndSet(false, true)) {
+        System
+          .err
+          .println(
+            "[WARNING] Cats Effect fiber hooks are installed but disabled, they will not be " +
+              "called. Enable them with -Dcats.effect.fiberHooks=true (JVM only).")
+      }
+      runtime.fiberHooks = FiberHooks.compose(hooks, runtime.compute)
+    }
 
   @static private[this] val threadLocal = new ThreadLocal[IOFiber[?]]
   @static def currentIOFiber(): IOFiber[?] = {

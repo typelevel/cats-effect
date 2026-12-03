@@ -35,6 +35,8 @@ final class IORuntimeBuilder protected (
     protected var failureReporter: Throwable => Unit = _.printStackTrace()
 ) extends IORuntimeBuilderPlatform {
 
+  private[this] var fiberHooks: List[FiberHooks] = Nil
+
   /**
    * Set a custom compute pool
    *
@@ -125,6 +127,19 @@ final class IORuntimeBuilder protected (
   }
 
   /**
+   * Adds [[FiberHooks]] to the created [[IORuntime]]. Several hooks are composed in the order
+   * they were added (`onSuspend` in reverse order). Hooks are only called when the JVM runs
+   * with `-Dcats.effect.fiberHooks=true`.
+   *
+   * @param hooks
+   *   the hooks to invoke around every fiber slice on the created runtime
+   */
+  def addFiberHooks(hooks: FiberHooks): IORuntimeBuilder = {
+    fiberHooks = hooks :: fiberHooks
+    this
+  }
+
+  /**
    * Introduce additional shutdown hook to be executed after compute, blocking and scheduler
    * shutdown logic is invoked
    *
@@ -140,7 +155,9 @@ final class IORuntimeBuilder protected (
     if (builderExecuted) throw new RuntimeException("Build can only be performed once")
     else {
       builderExecuted = true
-      platformSpecificBuild
+      val runtime = platformSpecificBuild
+      IOFiber.installFiberHooks(runtime, fiberHooks.reverse)
+      runtime
     }
 
 }
