@@ -50,6 +50,8 @@ final class IOFiberConstants {
 
   static final boolean TrackFiberContext = Boolean.getBoolean("cats.effect.trackFiberContext");
 
+  static final boolean FiberHooksEnabled = Boolean.getBoolean("cats.effect.fiberHooks");
+
   static boolean isVirtualThread(final Thread thread) {
     try {
       return (boolean) THREAD_IS_VIRTUAL_HANDLE.invokeExact(thread);

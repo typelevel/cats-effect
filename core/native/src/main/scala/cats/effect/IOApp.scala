@@ -166,6 +166,14 @@ trait IOApp {
   protected def runtimeConfig: unsafe.IORuntimeConfig = unsafe.IORuntimeConfig()
 
   /**
+   * The [[cats.effect.unsafe.FiberHooks FiberHooks]] installed on the [[runtime]] which will
+   * evaluate the [[cats.effect.IO IO]] produced by `run`, composed in order. Hooks are only
+   * called when the JVM runs with `-Dcats.effect.fiberHooks=true`; they are not supported on
+   * Scala.js and Scala Native. Ignored if [[runtime]] is overridden.
+   */
+  protected def fiberHooks: List[unsafe.FiberHooks] = Nil
+
+  /**
    * The [[unsafe.PollingSystem]] used by the [[runtime]] which will evaluate the [[IO]]
    * produced by `run`. It is very unlikely that users will need to override this method.
    *
@@ -306,7 +314,7 @@ trait IOApp {
               (t: Throwable) => reportFailure(t).unsafeRunAndForgetWithoutCallback()(runtime)
           )
 
-        IORuntime(
+        val rt = IORuntime(
           compute,
           blocking,
           compute,
@@ -317,6 +325,8 @@ trait IOApp {
             IORuntime.resetGlobal()
           },
           runtimeConfig)
+        IOFiber.installFiberHooks(rt, fiberHooks)
+        rt
       }
 
       _runtime = IORuntime.global
