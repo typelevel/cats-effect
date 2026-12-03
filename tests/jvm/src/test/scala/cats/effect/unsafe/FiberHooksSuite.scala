@@ -21,8 +21,9 @@ import cats.syntax.all._
 
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration._
+import scala.util.Try
 
-import java.util.concurrent.{ConcurrentLinkedQueue, Executors}
+import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, Executors, TimeUnit}
 import java.util.concurrent.atomic.AtomicInteger
 
 class FiberHooksSuite extends BaseSuite {
@@ -33,13 +34,9 @@ class FiberHooksSuite extends BaseSuite {
    * Runs `f` against a dedicated runtime with `hooks` installed.
    */
   def withHooks[A](hooks: FiberHooks*)(f: IORuntime => IO[A]): IO[A] =
-    withHooksAndReporter(hooks: _*)(_.printStackTrace())(f)
-
-  def withHooksAndReporter[A](hooks: FiberHooks*)(reporter: Throwable => Unit)(
-      f: IORuntime => IO[A]): IO[A] =
     Resource
       .make(IO {
-        val builder = IORuntime.builder().setFailureReporter(reporter)
+        val builder = IORuntime.builder()
         hooks.foreach(builder.addFiberHooks(_))
         builder.build()
       })(rt => IO(rt.shutdown()))
@@ -257,41 +254,186 @@ class FiberHooksSuite extends BaseSuite {
     }
   }
 
-  real("a throwing hook is reported and does not break the program or other hooks") {
-    IOLocal[String](null).flatMap { tag =>
-      val reported = new AtomicInteger
-      val throwing =
-        new Throwing(throwOnResume = true, throwOnLocalsChange = true, throwOnSuspend = true)
-      val rec = new Recorder(tag)
-      fixedEc.use { ec =>
-        withHooksAndReporter(throwing, rec)(_ => reported.incrementAndGet(): Unit) { rt =>
-          on(rt)(workload(tag, ec) >> tag.set("ok") >> IO.cede >> tag.get).flatMap { result =>
-            eventually(rec.resumes.get() == rec.suspends.get()) >> IO {
-              assertEquals(result, "ok")
-              assert(reported.get() > 0)
-              assertEquals(rec.violations.get(), 0)
-            }
-          }
+  List(false, true).foreach { composed =>
+    real(s"successful null tokens receive changes and cleanup (composed=$composed)") {
+      IOLocal(0).flatMap { tag =>
+        val changes = new AtomicInteger
+        val suspends = new ConcurrentLinkedQueue[Boolean]()
+        val hook = new FiberHooks {
+          def onResume(locals: FiberLocals): AnyRef = null
+          def onLocalsChange(locals: FiberLocals): Unit = { changes.incrementAndGet(); () }
+          def onSuspend(token: AnyRef): Unit = { suspends.add(token eq null); () }
         }
+        singleThreadRuntime(if (composed) List(hook, hook) else List(hook), _.printStackTrace())
+          .use {
+            case (rt, ec) =>
+              on(rt)(tag.set(1)) >> onExecutor(ec) {
+                assertEquals(changes.get(), if (composed) 2 else 1)
+                assertEquals(toList(suspends), List.fill(if (composed) 2 else 1)(true))
+              }
+          }
       }
     }
   }
 
-  real("onSuspend is skipped for a hook whose onResume threw") {
-    val reported = new AtomicInteger
-    val throwing =
-      new Throwing(throwOnResume = true, throwOnLocalsChange = false, throwOnSuspend = false)
-    withHooksAndReporter(throwing)(_ => reported.incrementAndGet(): Unit) { rt =>
-      on(rt)(IO.cede >> IO.sleep(1.milli) >> IO.pure(42)).flatMap { result =>
-        IO {
-          assertEquals(result, 42)
-          assert(throwing.resumes.get() > 0)
-          assertEquals(throwing.suspends.get(), 0)
-          assertEquals(reported.get(), throwing.resumes.get())
+  real("overlapping handoff keeps the old slice's cleanup token on its original thread") {
+    IOLocal[String](null).flatMap { tag =>
+      val oldSuspending = new CountDownLatch(1)
+      val newSuspended = new CountDownLatch(1)
+      val oldSuspended = new CountDownLatch(1)
+      val resumes = new AtomicInteger
+      val rec = new Recorder(tag)
+      val errors = new ConcurrentLinkedQueue[Throwable]()
+      final class Token(val index: Int, val thread: Thread, val user: AnyRef)
+      val hook = new FiberHooks {
+        def onResume(locals: FiberLocals): AnyRef =
+          new Token(resumes.incrementAndGet(), Thread.currentThread(), rec.onResume(locals))
+        def onLocalsChange(locals: FiberLocals): Unit = rec.onLocalsChange(locals)
+        def onSuspend(token: AnyRef): Unit = {
+          val t = token.asInstanceOf[Token]
+          assert(t.thread eq Thread.currentThread())
+          if (t.index == 1) {
+            oldSuspending.countDown()
+            awaitLatch(newSuspended)
+            rec.onSuspend(t.user)
+            oldSuspended.countDown()
+          } else {
+            rec.onSuspend(t.user)
+            newSuspended.countDown()
+          }
         }
+      }
+      executorRuntime(2, List(hook), t => { errors.add(t); () }).use {
+        case (rt, _) =>
+          (on(rt)(tag.set("old") >> IO.cede >> IO(awaitLatch(oldSuspending)) >>
+            tag.set("new") >> IO(assertEquals(rec.currentTag, "new"))) >>
+            IO.blocking(awaitLatch(oldSuspended)) >> IO {
+              assertEquals(resumes.get(), 2)
+              assertEquals(rec.suspends.get(), 2)
+              assertEquals(rec.violations.get(), 0)
+              assertEquals(toList(errors), Nil)
+            }).guarantee(IO { oldSuspending.countDown(); newSuspended.countDown() })
       }
     }
   }
+
+  real("unsafeThreadLocal writes notify hooks") {
+    IOLocal[String]("default").flatMap { tag =>
+      val rec = new Recorder(tag)
+      singleThreadRuntime(List(rec), _.printStackTrace()).use {
+        case (rt, ec) =>
+          on(rt)(IO {
+            val tl = tag.unsafeThreadLocal()
+            tl.set("changed")
+            assertEquals(rec.currentTag, "changed")
+            tl.remove()
+            assertEquals(rec.currentTag, "default")
+          } >> tag.get.map(value => assertEquals(value, "default"))) >> onExecutor(ec) {
+            assertEquals(rec.changes.get(), 2)
+            assertEquals(rec.suspends.get(), 1)
+            assertEquals(rec.currentTag, null)
+          }
+      }
+    }
+  }
+
+  testUnit("composition uses a single hook directly and returns null for no hooks") {
+    val hook = new FiberHooks {
+      def onResume(locals: FiberLocals): AnyRef = null
+      def onLocalsChange(locals: FiberLocals): Unit = ()
+      def onSuspend(token: AnyRef): Unit = ()
+    }
+    assert(FiberHooks.compose(List(hook)) eq hook)
+    assertEquals(FiberHooks.compose(Nil), null)
+  }
+
+  // Deliberately broken hooks are exercised directly, outside a fiber: an escaping exception
+  // violates the runtime contract and can strand a running fiber.
+  List(false, true).foreach { composed =>
+    List("resume", "change", "suspend").foreach { phase =>
+      testUnit(
+        s"hook exceptions escape dispatch without recovery ($phase, composed=$composed)") {
+        val failure = new IllegalStateException("hook failure")
+        val events = new ConcurrentLinkedQueue[String]()
+        val token = new AnyRef
+        val locals = new FiberLocals {
+          def getLocal[A](local: IOLocal[A]): A = local.getOrDefault(IOLocalState.empty)
+        }
+        def hook(name: String, failing: Boolean): FiberHooks = new FiberHooks {
+          private def record(event: String): Unit = {
+            events.add(s"$name.$event")
+            if (failing && phase == event) throw failure
+          }
+          def onResume(state: FiberLocals): AnyRef = {
+            assert(state eq locals)
+            record("resume")
+            token
+          }
+          def onLocalsChange(state: FiberLocals): Unit = {
+            assert(state eq locals)
+            record("change")
+          }
+          def onSuspend(t: AnyRef): Unit = {
+            assert(t eq token)
+            record("suspend")
+          }
+        }
+        val failing = hook("failing", true)
+        val hooks = FiberHooks.compose(
+          if (composed) List(hook("before", false), failing, hook("after", false))
+          else List(failing))
+        val thrown = intercept[IllegalStateException] {
+          phase match {
+            case "resume" => hooks.onResume(locals); ()
+            case "change" =>
+              hooks.onResume(locals)
+              events.clear()
+              hooks.onLocalsChange(locals)
+            case "suspend" =>
+              val t = hooks.onResume(locals)
+              events.clear()
+              hooks.onSuspend(t)
+          }
+        }
+        assert(thrown eq failure)
+        val expected =
+          if (!composed) List(s"failing.$phase")
+          else if (phase == "suspend") List("after.suspend", "failing.suspend")
+          else List(s"before.$phase", s"failing.$phase")
+        assertEquals(toList(events), expected)
+      }
+    }
+  }
+
+  def awaitLatch(latch: CountDownLatch): Unit = {
+    // Evaluate outside assert: MUnit serializes assertions, so blocking inside one can prevent
+    // another thread from reaching the assertion that precedes its handshake signal.
+    val completed = latch.await(5, TimeUnit.SECONDS)
+    assert(completed, "timed out waiting for hook test handshake")
+  }
+
+  def singleThreadRuntime(
+      hooks: List[FiberHooks],
+      reporter: Throwable => Unit): Resource[IO, (IORuntime, ExecutionContext)] =
+    executorRuntime(1, hooks, reporter)
+
+  def executorRuntime(
+      threads: Int,
+      hooks: List[FiberHooks],
+      reporter: Throwable => Unit): Resource[IO, (IORuntime, ExecutionContext)] =
+    Resource.make(IO(Executors.newFixedThreadPool(threads)))(es => IO(es.shutdown())).flatMap {
+      es =>
+        val ec = ExecutionContext.fromExecutorService(es, reporter)
+        Resource.make(IO {
+          val builder =
+            IORuntime.builder().setCompute(ec, () => ()).setFailureReporter(reporter)
+          hooks.foreach(builder.addFiberHooks(_))
+          (builder.build(), ec)
+        }) { case (rt, _) => IO(rt.shutdown()) }
+    }
+
+  def onExecutor[A](ec: ExecutionContext)(f: => A): IO[A] =
+    IO.async_[A](cb => ec.execute(() => cb(Try(f).toEither)))
 
   real("a runtime without hooks is unaffected while the flag is on") {
     IOLocal(0).flatMap { local =>
@@ -411,25 +553,4 @@ object FiberHooksSuite {
     }
   }
 
-  final class Throwing(
-      throwOnResume: Boolean,
-      throwOnLocalsChange: Boolean,
-      throwOnSuspend: Boolean)
-      extends FiberHooks {
-    val resumes = new AtomicInteger
-    val suspends = new AtomicInteger
-
-    def onResume(locals: FiberLocals): AnyRef = {
-      resumes.incrementAndGet()
-      if (throwOnResume) throw new RuntimeException("onResume") else null
-    }
-
-    def onLocalsChange(locals: FiberLocals): Unit =
-      if (throwOnLocalsChange) throw new RuntimeException("onLocalsChange")
-
-    def onSuspend(token: AnyRef): Unit = {
-      suspends.incrementAndGet()
-      if (throwOnSuspend) throw new RuntimeException("onSuspend")
-    }
-  }
 }

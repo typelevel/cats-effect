@@ -17,8 +17,6 @@
 package cats.effect
 package unsafe
 
-import scala.concurrent.ExecutionContext
-
 /**
  * Low-level hooks invoked around every contiguous period during which a fiber occupies a thread
  * (a "slice"), and whenever the fiber-local state of the running fiber changes. Intended for
@@ -33,7 +31,7 @@ import scala.concurrent.ExecutionContext
  * This is independent of `cats.effect.trackFiberContext`. That property makes the current
  * fiber's [[IOLocal]] values visible to code running on the thread (see
  * [[IOLocal.unsafeThreadLocal]]). Hooks instead push the fiber's state to the hook at each
- * transition, so they need no thread-local lookups and work with either setting.
+ * transition, so they need no current-fiber lookup and work with either setting.
  *
  * Threading guarantees, for a given slice:
  *
@@ -49,10 +47,14 @@ import scala.concurrent.ExecutionContext
  * The [[FiberLocals]] passed to `onResume` and `onLocalsChange` is the running fiber's state.
  * It is only valid for the duration of the call: retaining it and reading it later is unsafe.
  *
- * All methods are called on the hot path of the runloop and should be cheap and non-blocking. A
- * non-fatal exception thrown by a hook is reported to the runtime's compute `reportFailure` and
- * does not affect the fiber. If `onResume` throws, the matching `onSuspend` of that hook is not
- * called.
+ * All methods are called on the hot path of the runloop and must be cheap, non-blocking, and
+ * must not throw. Implementations are responsible for containing and reporting any failures,
+ * and for keeping their external or thread-local state consistent if an operation fails.
+ *
+ * The runtime does not catch hook exceptions or recover from them. Throwing violates this
+ * contract: a fiber may be left incomplete, subsequent callbacks and cleanup may be skipped,
+ * and thread-local state may remain installed. Such exceptions are not guaranteed to become
+ * ordinary IO errors that can be handled by the application.
  */
 abstract class FiberHooks {
 
@@ -79,32 +81,23 @@ abstract class FiberHooks {
 object FiberHooks {
 
   /**
-   * Composes several hooks into one: `onResume` and `onLocalsChange` in the given order,
-   * `onSuspend` in reverse order. Returns `null` for no hooks and the hook itself for one.
+   * Composes hooks once at installation: resume and changes in order, suspend in reverse. A
+   * single hook is used directly. Several hooks allocate one token array per slice. Like
+   * individual hooks, the composition relies on all callbacks returning normally.
    */
-  private[effect] def compose(hooks: List[FiberHooks], ec: ExecutionContext): FiberHooks =
+  private[effect] def compose(hooks: List[FiberHooks]): FiberHooks =
     hooks match {
       case Nil => null
       case h :: Nil => h
-      case hs => new Composite(hs.toArray, ec)
+      case hs => new Composite(hs.toArray)
     }
 
-  private[this] val ResumeFailed: AnyRef = new AnyRef
-
-  private final class Composite(hooks: Array[FiberHooks], ec: ExecutionContext)
-      extends FiberHooks {
-
+  private final class Composite(hooks: Array[FiberHooks]) extends FiberHooks {
     def onResume(locals: FiberLocals): AnyRef = {
       val tokens = new Array[AnyRef](hooks.length)
       var i = 0
       while (i < hooks.length) {
-        tokens(i) =
-          try hooks(i).onResume(locals)
-          catch {
-            case t if UnsafeNonFatal(t) =>
-              ec.reportFailure(t)
-              ResumeFailed
-          }
+        tokens(i) = hooks(i).onResume(locals)
         i += 1
       }
       tokens
@@ -113,10 +106,7 @@ object FiberHooks {
     def onLocalsChange(locals: FiberLocals): Unit = {
       var i = 0
       while (i < hooks.length) {
-        try hooks(i).onLocalsChange(locals)
-        catch {
-          case t if UnsafeNonFatal(t) => ec.reportFailure(t)
-        }
+        hooks(i).onLocalsChange(locals)
         i += 1
       }
     }
@@ -125,13 +115,7 @@ object FiberHooks {
       val tokens = token.asInstanceOf[Array[AnyRef]]
       var i = hooks.length - 1
       while (i >= 0) {
-        val tok = tokens(i)
-        if (tok ne ResumeFailed) {
-          try hooks(i).onSuspend(tok)
-          catch {
-            case t if UnsafeNonFatal(t) => ec.reportFailure(t)
-          }
-        }
+        hooks(i).onSuspend(tokens(i))
         i -= 1
       }
     }

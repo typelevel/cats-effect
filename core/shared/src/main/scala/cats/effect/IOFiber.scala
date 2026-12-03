@@ -122,7 +122,7 @@ private final class IOFiber[A](
     readBarrier()
 
     val hooks = if (FiberHooksEnabled) runtime.fiberHooks else null
-    val hooksToken = if (hooks ne null) hooksResume(hooks) else null
+    val hooksToken = if (hooks ne null) hooks.onResume(this) else null
 
     if (TrackFiberContext) {
       IOFiber.setCurrentIOFiber(this)
@@ -140,39 +140,16 @@ private final class IOFiber[A](
       case 8 => () // DoneR
     }
 
-    if (hooks ne null) hooksSuspend(hooks, hooksToken)
+    if (hooks ne null) hooks.onSuspend(hooksToken)
 
     if (TrackFiberContext) {
       IOFiber.setCurrentIOFiber(null)
     }
   }
 
-  /* fiber hooks, only called when `FiberHooksEnabled`; a throwing hook is reported, not propagated */
-
-  private[this] def hooksResume(hooks: FiberHooks): AnyRef =
-    try hooks.onResume(this)
-    catch {
-      case t if UnsafeNonFatal(t) =>
-        runtime.compute.reportFailure(t)
-        HookResumeFailed
-    }
-
-  private[this] def hooksSuspend(hooks: FiberHooks, token: AnyRef): Unit =
-    if (token ne HookResumeFailed) {
-      try hooks.onSuspend(token)
-      catch {
-        case t if UnsafeNonFatal(t) => runtime.compute.reportFailure(t)
-      }
-    }
-
   private[this] def hooksLocalsChange(): Unit = {
     val hooks = runtime.fiberHooks
-    if (hooks ne null) {
-      try hooks.onLocalsChange(this)
-      catch {
-        case t if UnsafeNonFatal(t) => runtime.compute.reportFailure(t)
-      }
-    }
+    if (hooks ne null) hooks.onLocalsChange(this)
   }
 
   /* backing fields for `cancel` and `join` */
@@ -1618,7 +1595,6 @@ private object IOFiber {
   @static private[IOFiber] val TypeBlocking = Sync.Type.Blocking
   @static private[IOFiber] val OutcomeCanceled = Outcome.Canceled()
   @static private[effect] val RightUnit = Right(())
-  @static private[IOFiber] val HookResumeFailed: AnyRef = new AnyRef
 
   @static private[this] val fiberHooksWarned = new AtomicBoolean(false)
 
@@ -1635,7 +1611,7 @@ private object IOFiber {
             "[WARNING] Cats Effect fiber hooks are installed but disabled, they will not be " +
               "called. Enable them with -Dcats.effect.fiberHooks=true (JVM only).")
       }
-      runtime.fiberHooks = FiberHooks.compose(hooks, runtime.compute)
+      runtime.fiberHooks = FiberHooks.compose(hooks)
     }
 
   @static private[this] val threadLocal = new ThreadLocal[IOFiber[?]]
