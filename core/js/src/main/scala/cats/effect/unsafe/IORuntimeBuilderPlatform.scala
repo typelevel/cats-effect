@@ -41,8 +41,10 @@ private[unsafe] abstract class IORuntimeBuilderPlatform { self: IORuntimeBuilder
       computeTransform(compute),
       blockingTransform(blocking),
       scheduler,
+      Nil,
       shutdown,
-      runtimeConfig
+      runtimeConfig,
+      FiberHooks.compose(fiberHooks.reverse)
     )
   }
 
