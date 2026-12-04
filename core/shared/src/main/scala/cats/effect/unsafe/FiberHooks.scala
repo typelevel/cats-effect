@@ -82,16 +82,43 @@ object FiberHooks {
 
   /**
    * Composes hooks once at installation: resume and changes in order, suspend in reverse. A
-   * single hook is used directly. Several hooks allocate a token array only if a callback
-   * returns a non-null token. Like individual hooks, the composition relies on all callbacks
-   * returning normally.
+   * single hook is used directly, two hooks use direct dispatch, and larger compositions use an
+   * array. Token storage is allocated only if a callback returns a non-null token. Like
+   * individual hooks, the composition relies on all callbacks returning normally.
    */
   private[effect] def compose(hooks: List[FiberHooks]): FiberHooks =
     hooks match {
       case Nil => null
       case h :: Nil => h
+      case first :: second :: Nil => new Pair(first, second)
       case hs => new Composite(hs.toArray)
     }
+
+  private final class Pair(first: FiberHooks, second: FiberHooks) extends FiberHooks {
+    def onResume(locals: FiberLocals): AnyRef = {
+      val firstToken = first.onResume(locals)
+      val secondToken = second.onResume(locals)
+      if ((firstToken eq null) && (secondToken eq null)) null
+      else new PairToken(firstToken, secondToken)
+    }
+
+    def onLocalsChange(locals: FiberLocals): Unit = {
+      first.onLocalsChange(locals)
+      second.onLocalsChange(locals)
+    }
+
+    def onSuspend(token: AnyRef): Unit =
+      if (token eq null) {
+        second.onSuspend(null)
+        first.onSuspend(null)
+      } else {
+        val tokens = token.asInstanceOf[PairToken]
+        second.onSuspend(tokens.second)
+        first.onSuspend(tokens.first)
+      }
+  }
+
+  private final class PairToken(val first: AnyRef, val second: AnyRef)
 
   private final class Composite(hooks: Array[FiberHooks]) extends FiberHooks {
     def onResume(locals: FiberLocals): AnyRef = {
