@@ -82,8 +82,9 @@ object FiberHooks {
 
   /**
    * Composes hooks once at installation: resume and changes in order, suspend in reverse. A
-   * single hook is used directly. Several hooks allocate one token array per slice. Like
-   * individual hooks, the composition relies on all callbacks returning normally.
+   * single hook is used directly. Several hooks allocate a token array only if a callback
+   * returns a non-null token. Like individual hooks, the composition relies on all callbacks
+   * returning normally.
    */
   private[effect] def compose(hooks: List[FiberHooks]): FiberHooks =
     hooks match {
@@ -94,10 +95,14 @@ object FiberHooks {
 
   private final class Composite(hooks: Array[FiberHooks]) extends FiberHooks {
     def onResume(locals: FiberLocals): AnyRef = {
-      val tokens = new Array[AnyRef](hooks.length)
+      var tokens: Array[AnyRef] = null
       var i = 0
       while (i < hooks.length) {
-        tokens(i) = hooks(i).onResume(locals)
+        val token = hooks(i).onResume(locals)
+        if (token ne null) {
+          if (tokens eq null) tokens = new Array[AnyRef](hooks.length)
+          tokens(i) = token
+        }
         i += 1
       }
       tokens
@@ -115,7 +120,7 @@ object FiberHooks {
       val tokens = token.asInstanceOf[Array[AnyRef]]
       var i = hooks.length - 1
       while (i >= 0) {
-        hooks(i).onSuspend(tokens(i))
+        hooks(i).onSuspend(if (tokens eq null) null else tokens(i))
         i -= 1
       }
     }
