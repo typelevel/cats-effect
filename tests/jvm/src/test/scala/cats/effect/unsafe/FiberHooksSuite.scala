@@ -24,7 +24,7 @@ import scala.concurrent.duration._
 import scala.util.Try
 
 import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, Executors, TimeUnit}
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 class FiberHooksSuite extends BaseSuite {
 
@@ -41,9 +41,6 @@ class FiberHooksSuite extends BaseSuite {
         builder.build()
       })(rt => IO(rt.shutdown()))
       .use(f)
-
-  def on[A](rt: IORuntime)(io: IO[A]): IO[A] =
-    IO.fromFuture(IO(io.unsafeToFuture()(rt)))
 
   /**
    * The last slice's `onSuspend` may still be running when the program's result is observed.
@@ -152,7 +149,17 @@ class FiberHooksSuite extends BaseSuite {
     IOLocal[String](null).flatMap { tag =>
       val rec = new Recorder(tag)
       fixedEc.use { ec =>
-        withHooks(rec) { rt =>
+        val pending = new AtomicReference[Either[Throwable, Unit] => Unit]()
+        val hooks = new FiberHooks {
+          def onResume(locals: FiberLocals): AnyRef = rec.onResume(locals)
+          def onLocalsChange(locals: FiberLocals): Unit = rec.onLocalsChange(locals)
+          def onSuspend(token: AnyRef): Unit = {
+            rec.onSuspend(token)
+            val cb = pending.getAndSet(null)
+            if (cb ne null) ec.execute(() => cb(Right(())))
+          }
+        }
+        withHooks(hooks) { rt =>
           def boundary(name: String, op: IO[Unit]): IO[Unit] =
             for {
               _ <- tag.set(name)
@@ -165,7 +172,8 @@ class FiberHooksSuite extends BaseSuite {
               assertEquals(seen, name, name)
             }
           val program =
-            boundary("async", IO.async_[Unit](cb => ec.execute(() => cb(Right(()))))) >>
+            // Release the callback after suspension; immediate completion need not end a slice.
+            boundary("async", IO.async_[Unit](cb => pending.set(cb))) >>
               boundary("sleep", IO.sleep(1.milli)) >>
               boundary("cede", IO.cede) >>
               boundary("evalOn", IO(assertEquals(rec.currentTag, "evalOn")).evalOn(ec))
@@ -317,26 +325,6 @@ class FiberHooksSuite extends BaseSuite {
     }
   }
 
-  real("unsafeThreadLocal writes notify hooks") {
-    IOLocal[String]("default").flatMap { tag =>
-      val rec = new Recorder(tag)
-      singleThreadRuntime(List(rec), _.printStackTrace()).use {
-        case (rt, ec) =>
-          on(rt)(IO {
-            val tl = tag.unsafeThreadLocal()
-            tl.set("changed")
-            assertEquals(rec.currentTag, "changed")
-            tl.remove()
-            assertEquals(rec.currentTag, "default")
-          } >> tag.get.map(value => assertEquals(value, "default"))) >> onExecutor(ec) {
-            assertEquals(rec.changes.get(), 2)
-            assertEquals(rec.suspends.get(), 1)
-            assertEquals(rec.currentTag, null)
-          }
-      }
-    }
-  }
-
   testUnit("composition uses a single hook directly and returns null for no hooks") {
     val hook = new FiberHooks {
       def onResume(locals: FiberLocals): AnyRef = null
@@ -358,9 +346,11 @@ class FiberHooksSuite extends BaseSuite {
       List(null, null, null),
       List(first, null),
       List(null, first),
+      List(first, second),
       List(null, first, null),
       List(first, null, second),
-      List(null, null, second))
+      List(null, null, second)
+    )
 
     cases.foreach { tokens =>
       val events = new ConcurrentLinkedQueue[String]()
@@ -405,10 +395,9 @@ class FiberHooksSuite extends BaseSuite {
 
   // Deliberately broken hooks are exercised directly, outside a fiber: an escaping exception
   // violates the runtime contract and can strand a running fiber.
-  List(false, true).foreach { composed =>
+  List(1, 2, 3).foreach { hookCount =>
     List("resume", "change", "suspend").foreach { phase =>
-      testUnit(
-        s"hook exceptions escape dispatch without recovery ($phase, composed=$composed)") {
+      testUnit(s"hook exceptions escape dispatch without recovery ($phase, hooks=$hookCount)") {
         val failure = new IllegalStateException("hook failure")
         val events = new ConcurrentLinkedQueue[String]()
         val token = new AnyRef
@@ -436,7 +425,8 @@ class FiberHooksSuite extends BaseSuite {
         }
         val failing = hook("failing", true)
         val hooks = FiberHooks.compose(
-          if (composed) List(hook("before", false), failing, hook("after", false))
+          if (hookCount == 3) List(hook("before", false), failing, hook("after", false))
+          else if (hookCount == 2) List(hook("before", false), failing)
           else List(failing))
         val thrown = intercept[IllegalStateException] {
           phase match {
@@ -453,7 +443,8 @@ class FiberHooksSuite extends BaseSuite {
         }
         assert(thrown eq failure)
         val expected =
-          if (!composed) List(s"failing.$phase")
+          if (hookCount == 1) List(s"failing.$phase")
+          else if (phase == "suspend" && hookCount == 2) List("failing.suspend")
           else if (phase == "suspend") List("after.suspend", "failing.suspend")
           else List(s"before.$phase", s"failing.$phase")
         assertEquals(toList(events), expected)
@@ -467,29 +458,6 @@ class FiberHooksSuite extends BaseSuite {
     val completed = latch.await(5, TimeUnit.SECONDS)
     assert(completed, "timed out waiting for hook test handshake")
   }
-
-  def singleThreadRuntime(
-      hooks: List[FiberHooks],
-      reporter: Throwable => Unit): Resource[IO, (IORuntime, ExecutionContext)] =
-    executorRuntime(1, hooks, reporter)
-
-  def executorRuntime(
-      threads: Int,
-      hooks: List[FiberHooks],
-      reporter: Throwable => Unit): Resource[IO, (IORuntime, ExecutionContext)] =
-    Resource.make(IO(Executors.newFixedThreadPool(threads)))(es => IO(es.shutdown())).flatMap {
-      es =>
-        val ec = ExecutionContext.fromExecutorService(es, reporter)
-        Resource.make(IO {
-          val builder =
-            IORuntime.builder().setCompute(ec, () => ()).setFailureReporter(reporter)
-          hooks.foreach(builder.addFiberHooks(_))
-          (builder.build(), ec)
-        }) { case (rt, _) => IO(rt.shutdown()) }
-    }
-
-  def onExecutor[A](ec: ExecutionContext)(f: => A): IO[A] =
-    IO.async_[A](cb => ec.execute(() => cb(Try(f).toEither)))
 
   real("a runtime without hooks is unaffected while the flag is on") {
     IOLocal(0).flatMap { local =>
@@ -534,6 +502,32 @@ class FiberHooksSuite extends BaseSuite {
 }
 
 object FiberHooksSuite {
+
+  def on[A](rt: IORuntime)(io: IO[A]): IO[A] =
+    IO.fromFuture(IO(io.unsafeToFuture()(rt)))
+
+  def singleThreadRuntime(
+      hooks: List[FiberHooks],
+      reporter: Throwable => Unit): Resource[IO, (IORuntime, ExecutionContext)] =
+    executorRuntime(1, hooks, reporter)
+
+  def executorRuntime(
+      threads: Int,
+      hooks: List[FiberHooks],
+      reporter: Throwable => Unit): Resource[IO, (IORuntime, ExecutionContext)] =
+    Resource.make(IO(Executors.newFixedThreadPool(threads)))(es => IO(es.shutdown())).flatMap {
+      es =>
+        val ec = ExecutionContext.fromExecutorService(es, reporter)
+        Resource.make(IO {
+          val builder =
+            IORuntime.builder().setCompute(ec, () => ()).setFailureReporter(reporter)
+          hooks.foreach(builder.addFiberHooks(_))
+          (builder.build(), ec)
+        }) { case (rt, _) => IO(rt.shutdown()) }
+    }
+
+  def onExecutor[A](ec: ExecutionContext)(f: => A): IO[A] =
+    IO.async_[A](cb => ec.execute(() => cb(Try(f).toEither)))
 
   /**
    * Runs tasks inline on the calling thread, so a fiber resumed through it runs nested.
