@@ -169,9 +169,8 @@ trait IOApp {
   protected def runtimeConfig: unsafe.IORuntimeConfig = unsafe.IORuntimeConfig()
 
   /**
-   * The [[cats.effect.unsafe.FiberHooks FiberHooks]] installed on the [[runtime]] which will
-   * evaluate the [[cats.effect.IO IO]] produced by `run`, composed in order. Registered hooks
-   * are always active. Ignored if [[runtime]] is overridden.
+   * Hooks for the application's runtime, in registration order. Ignored when [[runtime]] is
+   * overridden.
    */
   protected def fiberHooks: List[unsafe.FiberHooks] = Nil
 

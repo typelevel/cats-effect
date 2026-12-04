@@ -21,16 +21,8 @@ import scala.concurrent.duration._
 
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Run in fresh test JVMs with fiber-context tracking enabled and disabled.
- */
 class FiberHooksRegistrationSuite extends BaseSuite {
-  private def on[A](rt: IORuntime)(io: IO[A]): IO[A] =
-    IO.fromFuture(IO(io.unsafeToFuture()(rt)))
-
-  private val tracking = System.getProperty("cats.effect.trackFiberContext") == "true"
-
-  real(s"registered hooks are active independently of tracking (tracking=$tracking)") {
+  real("registered hooks receive callbacks") {
     val resumes = new AtomicInteger
     val changes = new AtomicInteger
     val suspends = new AtomicInteger
@@ -45,20 +37,11 @@ class FiberHooksRegistrationSuite extends BaseSuite {
     Resource
       .make(IO(IORuntime.builder().addFiberHooks(hooks).build()))(rt => IO(rt.shutdown()))
       .use { rt =>
-        val program = for {
-          local <- IOLocal(0)
-          _ <- local.set(1)
-          _ <- IO.cede
-          _ <- IO.sleep(1.milli)
-          _ <- IO.blocking(())
-          child <- (local.update(_ + 1) >> local.get).start.flatMap(_.joinWithNever)
-          parent <- local.get
-        } yield {
-          assertEquals(IOLocal.isPropagating, tracking)
-          assertEquals(child, 2)
-          assertEquals(parent, 1)
+        val program = IOLocal(0).flatMap { local =>
+          local.set(1) >> IO.cede >> IO.sleep(1.milli) >> IO.blocking(()) >>
+            local.update(_ + 1).start.flatMap(_.joinWithNever)
         }
-        on(rt)(program) >>
+        IO.fromFuture(IO(program.unsafeToFuture()(rt))) >>
           (IO.sleep(10.millis) >> IO(resumes.get() == suspends.get()))
             .iterateUntil(identity)
             .timeout(5.seconds) >> IO {

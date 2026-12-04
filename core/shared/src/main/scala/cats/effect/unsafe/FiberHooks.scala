@@ -18,72 +18,47 @@ package cats.effect
 package unsafe
 
 /**
- * Low-level hooks invoked around every contiguous period during which a fiber occupies a thread
- * (a "slice"), and whenever the fiber-local state of the running fiber changes. Intended for
- * profiler and diagnostics integration, e.g. tagging CPU samples per fiber or per request.
+ * Hooks for fiber execution slices and changes to [[IOLocal]] state. A slice is a contiguous
+ * period of execution on one thread.
  *
- * Hooks are installed per [[IORuntime]], with [[IORuntimeBuilder.addFiberHooks]] or by
- * overriding `fiberHooks` in [[cats.effect.IOApp IOApp]]. Registered hooks are always active. A
- * runtime with no registered hooks skips callbacks.
+ * Register hooks through [[IORuntimeBuilder.addFiberHooks]] or `IOApp.fiberHooks`. Hooks are
+ * independent of `cats.effect.trackFiberContext`.
  *
- * This is independent of `cats.effect.trackFiberContext`. That property makes the current
- * fiber's [[IOLocal]] values visible to code running on the thread (see
- * [[IOLocal.unsafeThreadLocal]]). Hooks instead push the fiber's state to the hook at each
- * transition, so they need no current-fiber lookup and work with either setting.
+ * Each slice calls `onResume`, zero or more `onLocalsChange` callbacks, then `onSuspend` on the
+ * same thread. The resume token, including `null`, is passed to the matching suspend callback.
+ * Slices can nest on one thread, so `onSuspend` must restore the previous thread state.
  *
- * Threading guarantees, for a given slice:
+ * A fiber may resume on another thread before its previous `onSuspend` completes. Cleanup must
+ * use the token, not the fiber's current state. The [[FiberLocals]] view is valid only during
+ * the callback and must not be retained.
  *
- *   - `onResume`, every `onLocalsChange` and `onSuspend` are called on the thread the slice
- *     runs on, in that order.
- *   - Slices on one thread are properly nested: if a fiber is run synchronously from within
- *     another fiber's slice (for example through a synchronous `ExecutionContext`), the inner
- *     slice's `onSuspend` happens before the outer slice continues. Restoring the token
- *     returned by `onResume` therefore restores the outer slice's state.
- *   - `onSuspend` may run after the fiber has already been resumed on another thread. It must
- *     only restore thread-local state and must not touch any state associated with the fiber.
- *
- * The [[FiberLocals]] passed to `onResume` and `onLocalsChange` is the running fiber's state.
- * It is only valid for the duration of the call: retaining it and reading it later is unsafe.
- *
- * All methods are called on the hot path of the runloop and must be cheap, non-blocking, and
- * must not throw. Implementations are responsible for containing and reporting any failures,
- * and for keeping their external or thread-local state consistent if an operation fails.
- *
- * The runtime does not catch hook exceptions or recover from them. Throwing violates this
- * contract: a fiber may be left incomplete, subsequent callbacks and cleanup may be skipped,
- * and thread-local state may remain installed. Such exceptions are not guaranteed to become
- * ordinary IO errors that can be handled by the application.
+ * Callbacks must be cheap, non-blocking, and must not throw. Implementations must contain their
+ * own failures: the runtime does not recover from hook exceptions, which can leave a fiber
+ * incomplete and thread state unrestored.
  */
 abstract class FiberHooks {
 
   /**
-   * The fiber is about to run on the current thread. Returns a token describing the thread's
-   * state before this fiber was activated (`null` if there is nothing to restore), which is
-   * passed to the matching [[onSuspend]].
+   * Called before the slice starts. Returns a token for restoring thread state in
+   * [[onSuspend]]; `null` is valid.
    */
   def onResume(locals: FiberLocals): AnyRef
 
   /**
-   * The local state of the running fiber was replaced (e.g. by `IOLocal#set`). Called on the
-   * fiber's thread, between [[onResume]] and [[onSuspend]].
+   * Called when the running fiber's local state changes, between [[onResume]] and
+   * [[onSuspend]].
    */
   def onLocalsChange(locals: FiberLocals): Unit
 
   /**
-   * The fiber is leaving the current thread. Must restore the thread to the state described by
-   * the token returned from the matching [[onResume]].
+   * Called after the slice ends. Restore the thread state from the matching [[onResume]] token.
    */
   def onSuspend(token: AnyRef): Unit
 }
 
 object FiberHooks {
 
-  /**
-   * Composes hooks once at installation: resume and changes in order, suspend in reverse. A
-   * single hook is used directly, two hooks use direct dispatch, and larger compositions use an
-   * array. Token storage is allocated only if a callback returns a non-null token. Like
-   * individual hooks, the composition relies on all callbacks returning normally.
-   */
+  // Resume and changes run in registration order; suspend runs in reverse.
   private[effect] def compose(hooks: List[FiberHooks]): FiberHooks =
     hooks match {
       case Nil => null
