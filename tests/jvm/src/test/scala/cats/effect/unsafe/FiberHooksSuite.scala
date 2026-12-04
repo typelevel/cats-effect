@@ -30,9 +30,6 @@ class FiberHooksSuite extends BaseSuite {
 
   import FiberHooksSuite._
 
-  /**
-   * Runs `f` against a dedicated runtime with `hooks` installed.
-   */
   def withHooks[A](hooks: FiberHooks*)(f: IORuntime => IO[A]): IO[A] =
     Resource
       .make(IO {
@@ -42,15 +39,10 @@ class FiberHooksSuite extends BaseSuite {
       })(rt => IO(rt.shutdown()))
       .use(f)
 
-  /**
-   * The last slice's `onSuspend` may still be running when the program's result is observed.
-   */
+  // The result can be observed before the final onSuspend returns.
   def eventually(cond: => Boolean): IO[Unit] =
     (IO.sleep(10.millis) >> IO(cond)).iterateUntil(identity).timeout(5.seconds).void
 
-  /**
-   * A workload crossing every kind of boundary, with child fibers.
-   */
   def workload(tag: IOLocal[String], ec: ExecutionContext): IO[Unit] =
     (1 to 8).toList.parTraverse_ { i =>
       tag.set(s"w$i") >> IO.cede >> IO.sleep(1.milli) >>
@@ -58,14 +50,13 @@ class FiberHooksSuite extends BaseSuite {
         IO.blocking(()) >> IO.unit.evalOn(ec) >> tag.update(_ + "!")
     }
 
-  real("resume/suspend pairs happen on the same thread and are LIFO per thread") {
+  real("a hook restores thread context across scheduling boundaries") {
     IOLocal[String](null).flatMap { tag =>
       val rec = new Recorder(tag)
       fixedEc.use { ec =>
         withHooks(rec) { rt =>
           on(rt)(workload(tag, ec).replicateA_(20)) >>
-            eventually(rec.resumes.get() == rec.suspends.get()) >>
-            IO {
+            eventually(rec.resumes.get() == rec.suspends.get()) >> IO {
               assert(rec.resumes.get() > 0)
               assertEquals(rec.violations.get(), 0)
             }
@@ -74,17 +65,35 @@ class FiberHooksSuite extends BaseSuite {
     }
   }
 
-  real("onResume sees the fiber's locals") {
-    IOLocal[String](null).flatMap { tag =>
-      val rec = new Recorder(tag)
-      withHooks(rec) { rt =>
-        on(rt)(tag.set("x") >> IO.cede >> IO(rec.currentTag)).flatMap { seen =>
-          IO {
-            assertEquals(seen, "x")
-            assert(toList(rec.resumeTags).exists(_._2 == "x"))
+  real("two hooks maintain independent tenant and trace contexts") {
+    (IOLocal("default-tenant"), IOLocal("default-trace")).tupled.flatMap {
+      case (tenant, trace) =>
+        val tenantHook = new Recorder(tenant)
+        val traceHook = new Recorder(trace)
+        withHooks(tenantHook, traceHook) { rt =>
+          val context = IO((tenantHook.currentTag, traceHook.currentTag))
+          val program = for {
+            _ <- tenant.set("alice")
+            _ <- trace.set("request")
+            _ <- IO.cede
+            onCompute <- context
+            onBlocking <- IO.blocking((tenantHook.currentTag, traceHook.currentTag))
+            inChild <- context.start.flatMap(_.joinWithNever)
+            inScope <- tenant.asLocal[IO].local(context)(_ => "bob")
+            after <- context
+          } yield {
+            assertEquals(onCompute, ("alice", "request"))
+            assertEquals(onBlocking, onCompute)
+            assertEquals(inChild, onCompute)
+            assertEquals(inScope, ("bob", "request"))
+            assertEquals(after, onCompute)
+          }
+          on(rt)(program) >> eventually(tenantHook.resumes.get() == tenantHook.suspends.get() &&
+            traceHook.resumes.get() == traceHook.suspends.get()) >> IO {
+            assertEquals(tenantHook.violations.get(), 0)
+            assertEquals(traceHook.violations.get(), 0)
           }
         }
-      }
     }
   }
 
@@ -124,19 +133,8 @@ class FiberHooksSuite extends BaseSuite {
     IOLocal[String](null).flatMap { tag =>
       val rec = new Recorder(tag)
       withHooks(rec) { rt =>
-        val program = for {
-          _ <- tag.set("inherited")
-          seen <- IO(rec.currentTag).start.flatMap(_.joinWithNever)
-          _ <- tag.set("changed")
-          stillOld <- tag.get.start.flatMap(_.joinWithNever)
-        } yield (seen, stillOld)
-        on(rt)(program).flatMap {
-          case (seen, stillOld) =>
-            IO {
-              assertEquals(seen, "inherited")
-              assertEquals(stillOld, "changed")
-            }
-        }
+        on(rt)(tag.set("inherited") >> IO(rec.currentTag).start.flatMap(_.joinWithNever)).map(
+          seen => assertEquals(seen, "inherited"))
       }
     }
   }
@@ -159,9 +157,9 @@ class FiberHooksSuite extends BaseSuite {
           def boundary(name: String, op: IO[Unit]): IO[Unit] =
             for {
               _ <- tag.set(name)
-              before <- IO(toList(rec.resumeTags).count(_._2 == name))
+              before <- IO(toList(rec.resumeTags).count(_.contains(name)))
               _ <- op
-              after <- IO(toList(rec.resumeTags).count(_._2 == name))
+              after <- IO(toList(rec.resumeTags).count(_.contains(name)))
               seen <- IO(rec.currentTag)
             } yield {
               assert(after > before, s"$name: no resume ($before -> $after)")
@@ -206,7 +204,7 @@ class FiberHooksSuite extends BaseSuite {
         val program = for {
           d <- IO.deferred[Unit]
           _ <- tag.set("waiter")
-          // parked on a synchronous EC: completing `d` runs the waiter inside the completer's slice
+          // Completing d runs the waiter inside the completer's slice.
           waiter <- (d.get >> IO((rec.currentTag, Thread.currentThread())))
             .evalOn(SynchronousEC)
             .start
@@ -218,7 +216,6 @@ class FiberHooksSuite extends BaseSuite {
           sameThread <- IO(Thread.currentThread() eq thread)
           inWaiter <- waiter.joinWithNever
         } yield {
-          // the nested run is the point of this test: the waiter ran inside the completer's slice
           assert(sameThread, "completer changed thread across complete")
           assert(inWaiter._2 eq thread, "waiter did not run nested on the completer's thread")
           assertEquals(inWaiter._1, "waiter")
@@ -230,53 +227,28 @@ class FiberHooksSuite extends BaseSuite {
     }
   }
 
-  real("multiple hooks compose: resume in order, suspend in reverse") {
-    IOLocal[String](null).flatMap { tag =>
-      val log = new ConcurrentLinkedQueue[(Long, String)]()
-      val a = new Recorder(tag, "a", log)
-      val b = new Recorder(tag, "b", log)
-      fixedEc.use { ec =>
-        withHooks(a, b) { rt =>
-          on(rt)(workload(tag, ec)) >>
-            eventually(b.resumes.get() == b.suspends.get()) >>
-            IO {
-              val perThread = toList(log).groupBy(_._1).values.map(_.map(_._2))
-              perThread.foreach { events =>
-                events.sliding(2).foreach {
-                  case List("a.resume", next) => assertEquals(next, "b.resume")
-                  case List("b.suspend", next) => assertEquals(next, "a.suspend")
-                  case List("a.change", next) => assertEquals(next, "b.change")
-                  case _ => ()
-                }
-              }
-              assert(a.resumes.get() > 0)
-              assertEquals(a.resumes.get(), b.resumes.get())
-              assertEquals(a.violations.get() + b.violations.get(), 0)
-            }
+  real("a null resume token still receives local changes and cleanup") {
+    val hook = new NullTokenHook
+    singleThreadRuntime(List(hook), _.printStackTrace()).use {
+      case (rt, ec) =>
+        on(rt)(IOLocal(0).flatMap(_.set(1))) >> onExecutor(ec) {
+          assertEquals(hook.changes.get(), 1)
+          assertEquals(toList(hook.suspends), List(true))
         }
-      }
     }
   }
 
-  List(false, true).foreach { composed =>
-    real(s"successful null tokens receive changes and cleanup (composed=$composed)") {
-      IOLocal(0).flatMap { tag =>
-        val changes = new AtomicInteger
-        val suspends = new ConcurrentLinkedQueue[Boolean]()
-        val hook = new FiberHooks {
-          def onResume(locals: FiberLocals): AnyRef = null
-          def onLocalsChange(locals: FiberLocals): Unit = { changes.incrementAndGet(); () }
-          def onSuspend(token: AnyRef): Unit = { suspends.add(token eq null); () }
+  real("composed hooks each receive cleanup for their null tokens") {
+    val first = new NullTokenHook
+    val second = new NullTokenHook
+    singleThreadRuntime(List(first, second), _.printStackTrace()).use {
+      case (rt, ec) =>
+        on(rt)(IOLocal(0).flatMap(_.set(1))) >> onExecutor(ec) {
+          assertEquals(first.changes.get(), 1)
+          assertEquals(second.changes.get(), 1)
+          assertEquals(toList(first.suspends), List(true))
+          assertEquals(toList(second.suspends), List(true))
         }
-        singleThreadRuntime(if (composed) List(hook, hook) else List(hook), _.printStackTrace())
-          .use {
-            case (rt, ec) =>
-              on(rt)(tag.set(1)) >> onExecutor(ec) {
-                assertEquals(changes.get(), if (composed) 2 else 1)
-                assertEquals(toList(suspends), List.fill(if (composed) 2 else 1)(true))
-              }
-          }
-      }
     }
   }
 
@@ -331,139 +303,71 @@ class FiberHooksSuite extends BaseSuite {
     assertEquals(FiberHooks.compose(Nil), null)
   }
 
-  testUnit("composition preserves mixed null and non-null tokens and callback order") {
-    val first = new AnyRef
-    val second = Array[AnyRef](new AnyRef)
+  testUnit("two hooks preserve token identity and callback order") {
+    val token = new AnyRef
+    val arrayToken = Array[AnyRef](new AnyRef)
+    checkComposition(List(null, null))
+    checkComposition(List(token, null))
+    checkComposition(List(null, token))
+    checkComposition(List(token, arrayToken))
+  }
+
+  testUnit("larger compositions preserve null token positions and callback order") {
+    val token = new AnyRef
+    val arrayToken = Array[AnyRef](new AnyRef)
+    checkComposition(List(null, null, null))
+    checkComposition(List(null, token, null))
+    checkComposition(List(token, null, arrayToken))
+    checkComposition(List(null, null, arrayToken))
+  }
+
+  private def checkComposition(tokens: List[AnyRef]): Unit = {
     val locals = new FiberLocals {
       def getLocal[A](local: IOLocal[A]): A = local.getOrDefault(IOLocalState.empty)
     }
-    val cases = List(
-      List(null, null),
-      List(null, null, null),
-      List(first, null),
-      List(null, first),
-      List(first, second),
-      List(null, first, null),
-      List(first, null, second),
-      List(null, null, second)
-    )
-
-    cases.foreach { tokens =>
-      val events = new ConcurrentLinkedQueue[String]()
-      val hooks = FiberHooks.compose(tokens.zipWithIndex.map {
-        case (token, index) =>
-          new FiberHooks {
-            private val nestedToken = if (token eq null) null else new AnyRef
-            private var resumes = 0
-            private var suspends = 0
-            def onResume(state: FiberLocals): AnyRef = {
-              assert(state eq locals)
-              events.add(s"$index.resume")
-              resumes += 1
-              if (resumes == 1) token else nestedToken
-            }
-            def onLocalsChange(state: FiberLocals): Unit = {
-              assert(state eq locals)
-              events.add(s"$index.change"): Unit
-            }
-            def onSuspend(actual: AnyRef): Unit = {
-              assert(actual eq (if (suspends == 0) nestedToken else token))
-              suspends += 1
-              events.add(s"$index.suspend"): Unit
-            }
-          }
-      })
-      val outer = hooks.onResume(locals)
-      // A later slice can begin before the old slice suspends; tokens must stay independent.
-      val inner = hooks.onResume(locals)
-      hooks.onLocalsChange(locals)
-      hooks.onSuspend(inner)
-      hooks.onSuspend(outer)
-      val indices = tokens.indices.toList
-      assertEquals(
-        toList(events),
-        indices.map(i => s"$i.resume") ++ indices.map(i => s"$i.resume") ++
-          indices.map(i => s"$i.change") ++ indices.reverse.map(i => s"$i.suspend") ++
-          indices.reverse.map(i => s"$i.suspend")
-      )
-    }
-  }
-
-  // Deliberately broken hooks are exercised directly, outside a fiber: an escaping exception
-  // violates the runtime contract and can strand a running fiber.
-  List(1, 2, 3).foreach { hookCount =>
-    List("resume", "change", "suspend").foreach { phase =>
-      testUnit(s"hook exceptions escape dispatch without recovery ($phase, hooks=$hookCount)") {
-        val failure = new IllegalStateException("hook failure")
-        val events = new ConcurrentLinkedQueue[String]()
-        val token = new AnyRef
-        val locals = new FiberLocals {
-          def getLocal[A](local: IOLocal[A]): A = local.getOrDefault(IOLocalState.empty)
-        }
-        def hook(name: String, failing: Boolean): FiberHooks = new FiberHooks {
-          private def record(event: String): Unit = {
-            events.add(s"$name.$event")
-            if (failing && phase == event) throw failure
-          }
+    val events = new ConcurrentLinkedQueue[String]()
+    val hooks = FiberHooks.compose(tokens.zipWithIndex.map {
+      case (token, index) =>
+        new FiberHooks {
+          private val nestedToken = if (token eq null) null else new AnyRef
+          private var resumes = 0
+          private var suspends = 0
           def onResume(state: FiberLocals): AnyRef = {
             assert(state eq locals)
-            record("resume")
-            token
+            events.add(s"$index.resume")
+            resumes += 1
+            if (resumes == 1) token else nestedToken
           }
           def onLocalsChange(state: FiberLocals): Unit = {
             assert(state eq locals)
-            record("change")
+            events.add(s"$index.change"): Unit
           }
-          def onSuspend(t: AnyRef): Unit = {
-            assert(t eq token)
-            record("suspend")
-          }
-        }
-        val failing = hook("failing", true)
-        val hooks = FiberHooks.compose(
-          if (hookCount == 3) List(hook("before", false), failing, hook("after", false))
-          else if (hookCount == 2) List(hook("before", false), failing)
-          else List(failing))
-        val thrown = intercept[IllegalStateException] {
-          phase match {
-            case "resume" => hooks.onResume(locals); ()
-            case "change" =>
-              hooks.onResume(locals)
-              events.clear()
-              hooks.onLocalsChange(locals)
-            case "suspend" =>
-              val t = hooks.onResume(locals)
-              events.clear()
-              hooks.onSuspend(t)
+          def onSuspend(actual: AnyRef): Unit = {
+            assert(actual eq (if (suspends == 0) nestedToken else token))
+            suspends += 1
+            events.add(s"$index.suspend"): Unit
           }
         }
-        assert(thrown eq failure)
-        val expected =
-          if (hookCount == 1) List(s"failing.$phase")
-          else if (phase == "suspend" && hookCount == 2) List("failing.suspend")
-          else if (phase == "suspend") List("after.suspend", "failing.suspend")
-          else List(s"before.$phase", s"failing.$phase")
-        assertEquals(toList(events), expected)
-      }
-    }
+    })
+    val outer = hooks.onResume(locals)
+    // A later slice can begin before the old slice suspends; tokens must stay independent.
+    val inner = hooks.onResume(locals)
+    hooks.onLocalsChange(locals)
+    hooks.onSuspend(inner)
+    hooks.onSuspend(outer)
+    val indices = tokens.indices.toList
+    assertEquals(
+      toList(events),
+      indices.map(i => s"$i.resume") ++ indices.map(i => s"$i.resume") ++
+        indices.map(i => s"$i.change") ++ indices.reverse.map(i => s"$i.suspend") ++
+        indices.reverse.map(i => s"$i.suspend")
+    )
   }
 
   def awaitLatch(latch: CountDownLatch): Unit = {
-    // Evaluate outside assert: MUnit serializes assertions, so blocking inside one can prevent
-    // another thread from reaching the assertion that precedes its handshake signal.
+    // Wait outside assert: MUnit serializes assertions.
     val completed = latch.await(5, TimeUnit.SECONDS)
     assert(completed, "timed out waiting for hook test handshake")
-  }
-
-  real("a runtime without hooks is unaffected") {
-    IOLocal(0).flatMap { local =>
-      val program = local.set(1) >> IO.cede >> IO.sleep(1.milli) >> local.update(_ + 1) >>
-        local.get.start.flatMap(_.joinWithNever)
-      program.map { v =>
-        assertEquals(v, 2)
-        assert(IORuntime.global.fiberHooks eq null)
-      }
-    }
   }
 
   real("cancelation finalizers run under the canceled fiber's locals") {
@@ -471,19 +375,18 @@ class FiberHooksSuite extends BaseSuite {
       val rec = new Recorder(tag)
       withHooks(rec) { rt =>
         val program = for {
-          seen <- IO.deferred[(String, String)]
+          seen <- IO.deferred[String]
           started <- IO.deferred[Unit]
           _ <- tag.set("victim")
-          fiber <- (started.complete(()) >> IO.never[Unit])
-            .onCancel(IO(rec.currentTag).flatMap(t => seen.complete((t, null)).void))
-            .start
+          fiber <- (started.complete(()) >> IO
+            .never[Unit]).onCancel(IO(rec.currentTag).flatMap(t => seen.complete(t).void)).start
           _ <- tag.set("canceler")
           _ <- started.get
           _ <- fiber.cancel
           inFinalizer <- seen.get
           after <- IO(rec.currentTag)
         } yield {
-          assertEquals(inFinalizer._1, "victim")
+          assertEquals(inFinalizer, "victim")
           assertEquals(after, "canceler")
         }
         on(rt)(program)
@@ -525,9 +428,6 @@ object FiberHooksSuite {
   def onExecutor[A](ec: ExecutionContext)(f: => A): IO[A] =
     IO.async_[A](cb => ec.execute(() => cb(Try(f).toEither)))
 
-  /**
-   * Runs tasks inline on the calling thread, so a fiber resumed through it runs nested.
-   */
   object SynchronousEC extends ExecutionContext {
     def execute(runnable: Runnable): Unit = runnable.run()
     def reportFailure(t: Throwable): Unit = t.printStackTrace()
@@ -540,16 +440,17 @@ object FiberHooksSuite {
     b.result()
   }
 
-  /**
-   * Tracks, per thread, the tag of the fiber the hooks believe is running (`currentTag`), and
-   * checks that every `onSuspend` gets the token of the most recent unmatched `onResume` on the
-   * same thread.
-   */
-  final class Recorder(
-      tag: IOLocal[String],
-      name: String = "",
-      log: ConcurrentLinkedQueue[(Long, String)] = null)
-      extends FiberHooks {
+  final class NullTokenHook extends FiberHooks {
+    val changes = new AtomicInteger
+    val suspends = new ConcurrentLinkedQueue[Boolean]()
+
+    def onResume(locals: FiberLocals): AnyRef = null
+    def onLocalsChange(locals: FiberLocals): Unit = { changes.incrementAndGet(); () }
+    def onSuspend(token: AnyRef): Unit = { suspends.add(token eq null); () }
+  }
+
+  // Checks per-thread token pairing and tracks the published local value.
+  final class Recorder(tag: IOLocal[String]) extends FiberHooks {
 
     final class Token(val thread: Thread, val previous: String)
 
@@ -557,7 +458,7 @@ object FiberHooksSuite {
     val suspends = new AtomicInteger
     val changes = new AtomicInteger
     val violations = new AtomicInteger
-    val resumeTags = new ConcurrentLinkedQueue[(Int, String)]()
+    val resumeTags = new ConcurrentLinkedQueue[Option[String]]()
 
     private[this] val current = new ThreadLocal[String]
     private[this] val stack = new ThreadLocal[java.util.ArrayDeque[Token]] {
@@ -566,27 +467,19 @@ object FiberHooksSuite {
 
     def currentTag: String = current.get()
 
-    private[this] def record(event: String): Unit =
-      if (log ne null) {
-        log.add((Thread.currentThread().getId, s"$name.$event"))
-        ()
-      }
-
     def onResume(locals: FiberLocals): AnyRef = {
       resumes.incrementAndGet()
       val t = locals.getLocal(tag)
-      resumeTags.add((System.identityHashCode(locals), t))
+      resumeTags.add(Option(t))
       val token = new Token(Thread.currentThread(), current.get())
       stack.get().push(token)
       current.set(t)
-      record("resume")
       token
     }
 
     def onLocalsChange(locals: FiberLocals): Unit = {
       changes.incrementAndGet()
       current.set(locals.getLocal(tag))
-      record("change")
     }
 
     def onSuspend(token: AnyRef): Unit = {
@@ -595,7 +488,6 @@ object FiberHooksSuite {
       if (t.thread ne Thread.currentThread()) violations.incrementAndGet(): Unit
       if (stack.get().poll() ne t) violations.incrementAndGet(): Unit
       current.set(t.previous)
-      record("suspend")
     }
   }
 

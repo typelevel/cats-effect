@@ -126,8 +126,8 @@ final class IORuntimeBuilder protected (
   }
 
   /**
-   * Adds [[FiberHooks]] to the created [[IORuntime]]. Several hooks are composed in the order
-   * they were added (`onSuspend` in reverse order). Registered hooks are always active.
+   * Adds hooks to the runtime. Resume and local-change callbacks run in registration order;
+   * suspend callbacks run in reverse.
    *
    * @param hooks
    *   the hooks to invoke around every fiber slice on the created runtime
