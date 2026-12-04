@@ -22,15 +22,15 @@ import scala.concurrent.duration._
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Run in fresh test JVMs for all four combinations of the two static feature flags.
+ * Run in fresh test JVMs with fiber-context tracking enabled and disabled.
  */
-class FiberHooksFlagSuite extends BaseSuite {
-  import FiberHooksSuite.on
+class FiberHooksRegistrationSuite extends BaseSuite {
+  private def on[A](rt: IORuntime)(io: IO[A]): IO[A] =
+    IO.fromFuture(IO(io.unsafeToFuture()(rt)))
 
-  private val enabled = java.lang.Boolean.getBoolean("cats.effect.fiberHooks")
-  private val tracking = java.lang.Boolean.getBoolean("cats.effect.trackFiberContext")
+  private val tracking = System.getProperty("cats.effect.trackFiberContext") == "true"
 
-  real(s"installed hooks respect independent flags (hooks=$enabled, tracking=$tracking)") {
+  real(s"registered hooks are active independently of tracking (tracking=$tracking)") {
     val resumes = new AtomicInteger
     val changes = new AtomicInteger
     val suspends = new AtomicInteger
@@ -62,15 +62,9 @@ class FiberHooksFlagSuite extends BaseSuite {
           (IO.sleep(10.millis) >> IO(resumes.get() == suspends.get()))
             .iterateUntil(identity)
             .timeout(5.seconds) >> IO {
-            if (enabled) {
-              assert(resumes.get() > 0)
-              assert(changes.get() > 0)
-              assertEquals(suspends.get(), resumes.get())
-            } else {
-              assertEquals(resumes.get(), 0)
-              assertEquals(changes.get(), 0)
-              assertEquals(suspends.get(), 0)
-            }
+            assert(resumes.get() > 0)
+            assert(changes.get() > 0)
+            assertEquals(suspends.get(), resumes.get())
           }
       }
   }

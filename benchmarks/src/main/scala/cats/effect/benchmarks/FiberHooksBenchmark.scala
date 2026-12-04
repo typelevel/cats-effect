@@ -24,8 +24,8 @@ import org.openjdk.jmh.annotations._
 import java.util.concurrent.TimeUnit
 
 /**
- * One invocation executes `size` steps on the normal runtime. Feature flags must be set in the
- * forked JVM, rather than as parameters, since the runtime reads them statically.
+ * One invocation executes `size` steps on the normal runtime. The fiber-context tracking flag
+ * must be set in the forked JVM, since the runtime reads it statically.
  */
 @State(Scope.Thread)
 @BenchmarkMode(Array(Mode.Throughput))

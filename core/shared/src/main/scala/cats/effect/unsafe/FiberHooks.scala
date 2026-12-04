@@ -23,10 +23,8 @@ package unsafe
  * profiler and diagnostics integration, e.g. tagging CPU samples per fiber or per request.
  *
  * Hooks are installed per [[IORuntime]], with [[IORuntimeBuilder.addFiberHooks]] or by
- * overriding `fiberHooks` in [[cats.effect.IOApp IOApp]]. They are only called when the JVM is
- * started with the system property `cats.effect.fiberHooks=true`. Without it, installed hooks
- * are ignored (with a warning) and the runloop pays nothing for this feature. Hooks are not
- * supported on Scala.js and Scala Native.
+ * overriding `fiberHooks` in [[cats.effect.IOApp IOApp]]. Registered hooks are always active. A
+ * runtime with no registered hooks skips callbacks.
  *
  * This is independent of `cats.effect.trackFiberContext`. That property makes the current
  * fiber's [[IOLocal]] values visible to code running on the thread (see
@@ -152,12 +150,4 @@ object FiberHooks {
       }
     }
   }
-}
-
-/**
- * Read-only view of the fiber-local state of the running fiber. Only valid during the
- * [[FiberHooks]] call it is passed to.
- */
-trait FiberLocals {
-  def getLocal[A](local: IOLocal[A]): A
 }
