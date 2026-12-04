@@ -347,6 +347,62 @@ class FiberHooksSuite extends BaseSuite {
     assertEquals(FiberHooks.compose(Nil), null)
   }
 
+  testUnit("composition preserves mixed null and non-null tokens and callback order") {
+    val first = new AnyRef
+    val second = Array[AnyRef](new AnyRef)
+    val locals = new FiberLocals {
+      def getLocal[A](local: IOLocal[A]): A = local.getOrDefault(IOLocalState.empty)
+    }
+    val cases = List(
+      List(null, null),
+      List(null, null, null),
+      List(first, null),
+      List(null, first),
+      List(null, first, null),
+      List(first, null, second),
+      List(null, null, second))
+
+    cases.foreach { tokens =>
+      val events = new ConcurrentLinkedQueue[String]()
+      val hooks = FiberHooks.compose(tokens.zipWithIndex.map {
+        case (token, index) =>
+          new FiberHooks {
+            private val nestedToken = if (token eq null) null else new AnyRef
+            private var resumes = 0
+            private var suspends = 0
+            def onResume(state: FiberLocals): AnyRef = {
+              assert(state eq locals)
+              events.add(s"$index.resume")
+              resumes += 1
+              if (resumes == 1) token else nestedToken
+            }
+            def onLocalsChange(state: FiberLocals): Unit = {
+              assert(state eq locals)
+              events.add(s"$index.change"): Unit
+            }
+            def onSuspend(actual: AnyRef): Unit = {
+              assert(actual eq (if (suspends == 0) nestedToken else token))
+              suspends += 1
+              events.add(s"$index.suspend"): Unit
+            }
+          }
+      })
+      val outer = hooks.onResume(locals)
+      // A later slice can begin before the old slice suspends; tokens must stay independent.
+      val inner = hooks.onResume(locals)
+      hooks.onLocalsChange(locals)
+      hooks.onSuspend(inner)
+      hooks.onSuspend(outer)
+      val indices = tokens.indices.toList
+      assertEquals(
+        toList(events),
+        indices.map(i => s"$i.resume") ++ indices.map(i => s"$i.resume") ++
+          indices.map(i => s"$i.change") ++ indices.reverse.map(i => s"$i.suspend") ++
+          indices.reverse.map(i => s"$i.suspend")
+      )
+    }
+  }
+
   // Deliberately broken hooks are exercised directly, outside a fiber: an escaping exception
   // violates the runtime contract and can strand a running fiber.
   List(false, true).foreach { composed =>
