@@ -1031,10 +1031,7 @@ lazy val tests: CrossProject = crossProject(JSPlatform, JVMPlatform, NativePlatf
   )
   .jvmSettings(
     fork := true,
-    Test / javaOptions ++= Seq(
-      "-Dcats.effect.trackFiberContext=true",
-      "-Dcats.effect.fiberHooks=true"
-    )
+    Test / javaOptions += "-Dcats.effect.trackFiberContext=true"
   )
   .nativeSettings(
     Compile / mainClass := Some("catseffect.examples.NativeRunner"),

@@ -58,10 +58,6 @@ class FiberHooksSuite extends BaseSuite {
         IO.blocking(()) >> IO.unit.evalOn(ec) >> tag.update(_ + "!")
     }
 
-  real("the static flag is on for this test JVM") {
-    IO(assertEquals(System.getProperty("cats.effect.fiberHooks"), "true"))
-  }
-
   real("resume/suspend pairs happen on the same thread and are LIFO per thread") {
     IOLocal[String](null).flatMap { tag =>
       val rec = new Recorder(tag)
@@ -459,7 +455,7 @@ class FiberHooksSuite extends BaseSuite {
     assert(completed, "timed out waiting for hook test handshake")
   }
 
-  real("a runtime without hooks is unaffected while the flag is on") {
+  real("a runtime without hooks is unaffected") {
     IOLocal(0).flatMap { local =>
       val program = local.set(1) >> IO.cede >> IO.sleep(1.milli) >> local.update(_ + 1) >>
         local.get.start.flatMap(_.joinWithNever)

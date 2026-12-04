@@ -78,7 +78,8 @@ private[unsafe] abstract class IORuntimeBuilderPlatform { self: IORuntimeBuilder
       scheduler,
       poller ::: extraPollers.map(_._1),
       shutdown,
-      runtimeConfig
+      runtimeConfig,
+      FiberHooks.compose(fiberHooks.reverse)
     )
   }
 

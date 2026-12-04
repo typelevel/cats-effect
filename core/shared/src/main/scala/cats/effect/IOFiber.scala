@@ -112,7 +112,7 @@ private final class IOFiber[A](
   def setLocalState(s: IOLocalState): Unit = {
     val changed = s ne localState
     localState = s
-    if (FiberHooksEnabled && changed) hooksLocalsChange()
+    if (changed) hooksLocalsChange()
   }
 
   def getLocal[B](local: IOLocal[B]): B = local.getOrDefault(localState)
@@ -121,7 +121,7 @@ private final class IOFiber[A](
     // insert a read barrier after every async boundary
     readBarrier()
 
-    val hooks = if (FiberHooksEnabled) runtime.fiberHooks else null
+    val hooks = runtime.fiberHooks
     val hooksToken = if (hooks ne null) hooks.onResume(this) else null
 
     if (TrackFiberContext) {
@@ -1078,7 +1078,7 @@ private final class IOFiber[A](
           val (nextLocalState, value) = cur.f(localState)
           val changed = nextLocalState ne localState
           localState = nextLocalState
-          if (FiberHooksEnabled && changed) hooksLocalsChange()
+          if (changed) hooksLocalsChange()
           runLoop(succeeded(value, 0), nextCancelation, nextAutoCede)
 
         case 23 =>
@@ -1595,24 +1595,6 @@ private object IOFiber {
   @static private[IOFiber] val TypeBlocking = Sync.Type.Blocking
   @static private[IOFiber] val OutcomeCanceled = Outcome.Canceled()
   @static private[effect] val RightUnit = Right(())
-
-  @static private[this] val fiberHooksWarned = new AtomicBoolean(false)
-
-  /**
-   * Installs `hooks` on `runtime`, composed into a single instance. Must be called before the
-   * runtime runs any fiber.
-   */
-  private[effect] def installFiberHooks(runtime: IORuntime, hooks: List[FiberHooks]): Unit =
-    if (hooks.nonEmpty) {
-      if (!IOFiberConstants.FiberHooksEnabled && fiberHooksWarned.compareAndSet(false, true)) {
-        System
-          .err
-          .println(
-            "[WARNING] Cats Effect fiber hooks are installed but disabled, they will not be " +
-              "called. Enable them with -Dcats.effect.fiberHooks=true (JVM only).")
-      }
-      runtime.fiberHooks = FiberHooks.compose(hooks)
-    }
 
   @static private[this] val threadLocal = new ThreadLocal[IOFiber[?]]
   @static def currentIOFiber(): IOFiber[?] = {
