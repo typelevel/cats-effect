@@ -196,23 +196,18 @@ trait GenConcurrent[F[_], E] extends GenSpawn[F, E] {
                                   result.complete(oc)
                               }
 
+                            // In both Errored and Canceled cases, cancelAll will skip this fiber,
+                            // as it already has a result, so we avoid a deadlock.
+
                             case Outcome.Errored(e) =>
                               preempt
                                 .complete(Some(e))
-                                .ifM(
-                                  // we can't fire-and-forget this one because final results don't block on cancelation
-                                  result.complete(oc) <* cancelAll(Some(e)),
-                                  false.pure[F])
+                                .ifM(result.complete(oc) *> cancelAll(Some(e)), F.unit)
 
                             case Outcome.Canceled() =>
                               preempt
                                 .complete(None)
-                                .ifM(
-                                  // we *need* to fire-and-forget this cancelation to avoid deadlock loops when we're already canceling
-                                  // the final `onCancel` on the results sequence joins the supervised fibers
-                                  result.complete(oc) <* cancelAll(None).start,
-                                  false.pure[F]
-                                )
+                                .ifM(result.complete(oc) *> cancelAll(None), F.unit)
                           }
 
                           completion *> sem.release
