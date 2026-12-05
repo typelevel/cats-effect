@@ -1139,9 +1139,8 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
                   get.void *> lift {
                     started.set(true) *>
                       finalizersStarted.update(_ + 1) *>
-                      IO.async[Int] { cb =>
-                        (IO.sleep(1.millis) *> IO(cb(Right(99)))).start.as(None)
-                      }.flatMap { value => result.set(Some(value)) }
+                      IO.async[Int] { cb => (IO.cede *> IO(cb(Right(99)))).start.as(None) }
+                        .flatMap { value => result.set(Some(value)) }
                   }
                 }
             }
