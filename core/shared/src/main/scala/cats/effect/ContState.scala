@@ -24,33 +24,40 @@ import Platform.static
 
 /**
  * Possible states (held in the `AtomicReference`):
- *   - "initial": `get() == null`
- *   - "waiting": `get() == waiting` (sentinel)
+ *   - "initial": `get() eq null`
+ *   - "preparing": `get() eq preparing` (sentinel) (about to wait, setting `wasFinalizing`)
+ *   - "waiting": `get() eq waiting` (sentinel)
  *   - "result": `get()` is the result from the callback
  *
- * Note: A `null` result is forbidden, so "initial" is always different from "result". Also,
- * `waitingSentinel` is private, so that can also be differentiated from a result (by object
+ * Note: a `null` result is forbidden, so "initial" is always different from "result". Also, the
+ * sentinels are private, so that they can also be differentiated from a result (by object
  * identity).
  *
  * `wasFinalizing` and `handle` are published in terms of the `suspended` atomic variable in
- * `IOFiber`
+ * `IOFiber`.
  */
 private final class ContState(var wasFinalizing: Boolean)
     extends AtomicReference[Either[Throwable, Any]] {
 
+  val preparing: Either[Throwable, Any] =
+    ContState.preparingSentinel
+
   val waiting: Either[Throwable, Any] =
-    ContState.waitingSentinel // this is just a reference to the sentinel
+    ContState.waitingSentinel
 
   var handle: WeakBag.Handle = _
 }
 
+/**
+ * These sentinels signify the "preparing" and "waiting" states of `ContState`; only their
+ * identity is important. They must be private so that no user code can access them, and they
+ * mustn't be used for any other purpose.
+ */
 private object ContState {
 
-  /**
-   * This is a sentinel, signifying a "waiting" state of `ContState`; only its identity is
-   * important. It must be private (so that no user code can access it), and it mustn't be used
-   * for any other purpose.
-   */
+  @static private val preparingSentinel: Either[Throwable, Any] =
+    new Right(null)
+
   @static private val waitingSentinel: Either[Throwable, Any] =
     new Right(null)
 }
