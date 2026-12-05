@@ -163,9 +163,11 @@ trait GenConcurrent[F[_], E] extends GenSpawn[F, E] {
             }
           }
 
+          def joinAll =
+            supervision.get.flatMap(_.toList.traverse_ { case (fiber, _) => fiber.join.void })
+
           def cancelAllAndJoin =
-            preempt.complete(None).ifM(cancelAll(None), F.unit) *>
-              supervision.get.flatMap(_.toList.traverse_ { case (fiber, _) => fiber.join.void })
+            preempt.complete(None).ifM(cancelAll(None), F.unit) *> joinAll
 
           MiniSemaphore[F](n) flatMap { sem =>
             val results = ta traverse { a =>
@@ -242,7 +244,11 @@ trait GenConcurrent[F[_], E] extends GenSpawn[F, E] {
               }
             }
 
-            results.flatMap(_.sequence).onCancel(cancelAllAndJoin)
+            results.flatMap(_.sequence).guaranteeCase {
+              case Outcome.Errored(_) => joinAll
+              case Outcome.Canceled() => cancelAllAndJoin
+              case Outcome.Succeeded(_) => F.unit
+            }
           }
       }
     }
