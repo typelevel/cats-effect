@@ -185,16 +185,19 @@ trait GenConcurrent[F[_], E] extends GenSpawn[F, E] {
                         .guaranteeCase { oc =>
                           val completion = oc match {
                             case Outcome.Succeeded(_) =>
-                              preempt.tryGet flatMap {
-                                case Some(Some(e)) =>
-                                  result.complete(Outcome.Errored(e))
+                              preempt
+                                .tryGet
+                                .flatMap {
+                                  case Some(Some(e)) =>
+                                    result.complete(Outcome.Errored(e))
 
-                                case Some(None) =>
-                                  result.complete(Outcome.Canceled())
+                                  case Some(None) =>
+                                    result.complete(Outcome.Canceled())
 
-                                case None =>
-                                  result.complete(oc)
-                              }
+                                  case None =>
+                                    result.complete(oc)
+                                }
+                                .void
 
                             // In both Errored and Canceled cases, cancelAll will skip this fiber,
                             // as it already has a result, so we avoid a deadlock.
