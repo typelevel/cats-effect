@@ -621,7 +621,7 @@ private final class IOFiber[A](
            * to decide who should run the finalisers.
            *
            */
-          val state = new ContState(false)
+          val state = new ContState
 
           val cb: Either[Throwable, Any] => Unit = { e =>
             // if someone called `cb` with `null`,
@@ -674,22 +674,22 @@ private final class IOFiber[A](
                   scheduleFiber(ec, this)
                 } else {
                   /*
-                   * The wait was canceled and this suspension belongs to another operation.
+                   * The waiting `get` was canceled, so this may be a different
+                   * suspension and we shouldn't own the runloop.
                    */
                   suspend()
                 }
               } else if (state.pending && !shouldFinalize() && outcome == null) {
                 /*
-                 * If the wait is still pending and we aren't canceled or completed, loop on
-                 * `suspended` to wait until `get` has released ownership of the runloop.
+                 * If the `get` is still pending and no unmasked cancelation is
+                 * needed, loop until `get` releases the runloop.
                  */
                 loop()
               }
 
               /*
-               * If we are canceled or completed or in the process of finalizing
-               * when we previously weren't, just die off and let `cancel` or `get`
-               * win the race to `resume` and run the finalisers.
+               * Otherwise, the `get` is no longer pending, the fiber is
+               * completed, or `cancel` or `get` must run the finalisers.
                */
             }
 
@@ -751,8 +751,9 @@ private final class IOFiber[A](
           val state = cur.state
 
           /*
-           * Invalidate this wait even if the callback has already stored a result.
-           * Otherwise, reset "waiting" to "initial" so a subsequent `get` can wait.
+           * If `get` is canceled, retire its wait and restore "waiting" to
+           * "initial" (null) if the callback hasn't published a result yet.
+           * This allows a subsequent `get` to wait for the result.
            */
           val fin = IO {
             state.pending = false
@@ -762,30 +763,24 @@ private final class IOFiber[A](
           objectState.push(fin)
           conts = ByteStack.push(conts, OnCancelK)
 
-          /*
-           * Publish the pending wait before publishing "waiting", so a racing callback
-           * cannot mistake it for a canceled wait.
-           */
-          if (state.get() eq null) {
-            state.pending = true
-          }
+          
 
           /*
-           * Confirm the state is initial before updating `wasFinalizing`. If it
+           * Confirm the state is initial before updating `pending`. If it
            * is not, it must be 'result'.
            *
-           * If it is, update `wasFinalizing` value. Then try to CAS from initial
+           * If it is, update `pending` value. Then try to CAS from initial
            * to waiting. If that fails, the result must have been set in the meantime.
            *
-           * We cannot unconditionally update `wasFinalizing`. If the state is
+           * We cannot unconditionally update `pending`. If the state is
            * 'result', the callback state machine may have transitioned from waiting
-           * to 'result' during an earlier get but has not yet checked `wasFinalizing`.
-           * It needs to see the same `wasFinalizing` value that was set by the
+           * to 'result' during an earlier get but has not yet checked `pending`.
+           * It needs to see the same `pending` value that was set by the
            * earlier get.
            */
           val waiting =
             if (state.get() eq null) {
-              state.wasFinalizing = finalizing
+              state.pending = true
               state.compareAndSet(null, state.waiting)
             } else {
               false
@@ -835,8 +830,8 @@ private final class IOFiber[A](
             }
           } else {
             /*
-             * State was no longer "initial" (null), as the CAS above failed; so the
-             * callback has already been invoked and the state is "result".
+             * The state was already "result", or the callback published its result
+             * before the CAS from "initial" to "waiting".
              * We leave the "result" state unmodified so that `get` is idempotent.
              *
              * Note that it's impossible for `state` to be "waiting" here:
@@ -855,6 +850,7 @@ private final class IOFiber[A](
              *   completed and the state is "result"
              */
 
+            state.pending = false
             val result = state.get()
 
             if (!shouldFinalize()) {
