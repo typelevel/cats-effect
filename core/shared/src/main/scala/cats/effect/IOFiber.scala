@@ -620,23 +620,20 @@ private final class IOFiber[A](
           }
 
           /*
-           *`get` and `cb` (callback) race over the runloop.
-           * If `cb` finishes after `get`, `get` just terminates by
-           * suspending, and `cb` will resume the runloop via
-           * `asyncContinue`.
+           * `get` and `cb` (callback) race over the runloop.
+           * If `cb` publishes its result before `get` is waiting,
+           * `get` can read the result without suspending.
            *
-           * If `get` wins, it gets the result from the `state`
-           * `AtomicReference` and it continues, while the callback just
-           * terminates (`stateLoop`, when `(tag ne null) && (tag ne waiting)`)
+           * If `cb` wins in the waiting state, `get` releases the runloop
+           * and `cb` resumes it with the result unless cancellation wins.
            *
            * The two sides communicate with each other through
            * `state` to know who should take over, and through
            * `suspended` (which is manipulated via suspend and
            * resume), to negotiate ownership of the runloop.
            *
-           * In case of interruption, neither side will continue,
-           * and they will negotiate ownership with `cancel` to decide who
-           * should run the finalisers (i.e. call `asyncCancel`).
+           * In case of cancellation, they negotiate ownership with `cancel`
+           * to decide who should run the finalisers.
            *
            */
           val state = new ContState(finalizing)
@@ -651,11 +648,10 @@ private final class IOFiber[A](
             }
 
             /*
-             * We *need* to own the runloop when we return, so we CAS loop
-             * on `suspended` (via `resume`) to break the race condition where
-             * `state` has been set by `get, `but `suspend()` has not yet run.
-             * If `state` is set then `suspend()` should be right behind it
-             * *unless* we have been canceled.
+             * We *need* to own the runloop to resume `get`, so we CAS loop
+             * on `suspended` (via `resume`) to handle the race where `get`
+             * has set the state to "waiting" but has not yet suspended.
+             * Suspension should follow *unless* we have been canceled.
              *
              * If we were canceled, `cb`, `cancel` and `get` are in a 3-way race
              * to run the finalizers.
@@ -665,8 +661,7 @@ private final class IOFiber[A](
               // println(s"cb loop sees suspended ${suspended.get} on fiber $name")
               /* try to take ownership of the runloop */
               if (resume()) {
-                // `resume()` is a volatile read of `suspended` through which
-                // `wasFinalizing` and `handle` are published
+                // `handle` is published through `suspended`
                 if (finalizing == state.wasFinalizing) {
                   if (isStackTracing) {
                     state.handle.deregister()
@@ -709,7 +704,7 @@ private final class IOFiber[A](
               }
 
               /*
-               * If we are canceled or completed or in hte process of finalizing
+               * If we are canceled or completed or in the process of finalizing
                * when we previously weren't, just die off and let `cancel` or `get`
                * win the race to `resume` and run the finalisers.
                */
@@ -723,12 +718,11 @@ private final class IOFiber[A](
              * waiting - (Get) waiting
              * anything else - (Cb) result
              *
-             * If state is "initial" or "waiting", update the state,
-             * and then if `get` has been flatMapped somewhere already
-             * and is waiting for a result (i.e. it has suspended),
-             * acquire runloop to continue.
+             * If state is "initial", or "waiting", update the state. If it was
+             * "waiting", acquire the runloop to continue.
              *
-             * If not, `cb` arrived first, so it just sets the result and die off.
+             * If it was "initial", `get` can read the result without suspending,
+             * so `cb` just sets the result and dies off.
              *
              * If `state` is "result", the callback has been already invoked, so no-op
              * (guards from double calls).
@@ -742,8 +736,8 @@ private final class IOFiber[A](
                 } else {
                   if (tag eq waiting) {
                     /*
-                     * `get` has been sequenced and is waiting
-                     * reacquire runloop to continue
+                     * `get` has published "waiting", but may not have suspended yet;
+                     * acquire the runloop to continue
                      */
                     loop()
                   }
@@ -785,20 +779,28 @@ private final class IOFiber[A](
           finalizers.push(fin)
           conts = ByteStack.push(conts, OnCancelK)
 
-          if (state.compareAndSet(null, state.waiting)) {
-            /*
-             * `state` was "initial" (null), so `get` has arrived before the callback,
-             * it needs to set the state to "waiting" and suspend: `cb` will
-             * resume with the result once that's ready
-             */
+          /*
+           * Confirm the state is initial before updating `wasFinalizing`. If it
+           * is not, it must be 'result'.
+           *
+           * If it is, update `wasFinalizing` value. Then try to CAS from initial
+           * to waiting. If that fails, the result must have been set in the meantime.
+           *
+           * We cannot unconditionally update `wasFinalizing`. If the state is
+           * 'result', the callback state machine may have transitioned from waiting
+           * to 'result' during an earlier get but has not yet checked `wasFinalizing`.
+           * It needs to see the same `wasFinalizing` value that was set by the
+           * earlier get.
+           */
+          val waiting =
+            if (state.get() eq null) {
+              state.wasFinalizing = finalizing
+              state.compareAndSet(null, state.waiting)
+            } else {
+              false
+            }
 
-            /*
-             * we set the finalizing check to the *suspension* point, which may
-             * be in a different finalizer scope than the cont itself.
-             * `wasFinalizing` is published by a volatile store on `suspended`.
-             */
-            state.wasFinalizing = finalizing
-
+          if (waiting) {
             if (isStackTracing) {
               state.handle = monitor()
               finalizers.push(IO {
