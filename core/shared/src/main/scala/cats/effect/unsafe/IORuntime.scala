@@ -43,6 +43,7 @@ final class IORuntime private[unsafe] (
     val scheduler: Scheduler,
     private[effect] val pollers: List[Any],
     private[effect] val fiberMonitor: FiberMonitor,
+    private[effect] val fiberHooks: FiberHooks,
     val shutdown: () => Unit,
     val config: IORuntimeConfig,
     val metrics: IORuntimeMetrics
@@ -115,7 +116,17 @@ object IORuntime extends IORuntimeCompanionPlatform {
       scheduler: Scheduler,
       pollers: List[Any],
       shutdown: () => Unit,
-      config: IORuntimeConfig): IORuntime = {
+      config: IORuntimeConfig): IORuntime =
+    apply(compute, blocking, scheduler, pollers, shutdown, config, null)
+
+  private[effect] def apply(
+      compute: ExecutionContext,
+      blocking: ExecutionContext,
+      scheduler: Scheduler,
+      pollers: List[Any],
+      shutdown: () => Unit,
+      config: IORuntimeConfig,
+      fiberHooks: FiberHooks): IORuntime = {
     val fiberMonitor = FiberMonitor(compute)
     val unregister = registerFiberMonitorMBean(fiberMonitor)
     val metrics = IORuntimeMetrics(compute)
@@ -132,6 +143,7 @@ object IORuntime extends IORuntimeCompanionPlatform {
         scheduler,
         pollers,
         fiberMonitor,
+        fiberHooks,
         unregisterAndShutdown,
         config,
         metrics)
@@ -156,7 +168,16 @@ object IORuntime extends IORuntimeCompanionPlatform {
       shutdown: () => Unit,
       config: IORuntimeConfig): IORuntime = {
     val metrics = IORuntimeMetrics(compute)
-    new IORuntime(compute, blocking, scheduler, Nil, fiberMonitor, shutdown, config, metrics)
+    new IORuntime(
+      compute,
+      blocking,
+      scheduler,
+      Nil,
+      fiberMonitor,
+      null,
+      shutdown,
+      config,
+      metrics)
   }
 
   def builder(): IORuntimeBuilder =
@@ -173,7 +194,16 @@ object IORuntime extends IORuntimeCompanionPlatform {
   private[effect] def testRuntime(ec: ExecutionContext, scheduler: Scheduler): IORuntime = {
     val config = IORuntimeConfig()
     val metrics = IORuntimeMetrics(ec)
-    new IORuntime(ec, ec, scheduler, Nil, new NoOpFiberMonitor(), () => (), config, metrics)
+    new IORuntime(
+      ec,
+      ec,
+      scheduler,
+      Nil,
+      new NoOpFiberMonitor(),
+      null,
+      () => (),
+      config,
+      metrics)
   }
 
   @static private[effect] final val allRuntimes: ThreadSafeHashtable[IORuntime] =

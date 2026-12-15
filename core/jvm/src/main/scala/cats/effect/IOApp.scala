@@ -169,6 +169,12 @@ trait IOApp {
   protected def runtimeConfig: unsafe.IORuntimeConfig = unsafe.IORuntimeConfig()
 
   /**
+   * Hooks for the application's runtime, in registration order. Ignored when [[runtime]] is
+   * overridden.
+   */
+  protected def fiberHooks: List[unsafe.FiberHooks] = Nil
+
+  /**
    * The [[cats.effect.unsafe.PollingSystem PollingSystem]] used by the [[runtime]] which will
    * evaluate the [[cats.effect.IO IO]] produced by `run`. It is very unlikely that users will
    * need to override this method.
@@ -437,7 +443,8 @@ trait IOApp {
             blockDown()
             IORuntime.resetGlobal()
           },
-          runtimeConfig)
+          runtimeConfig,
+          unsafe.FiberHooks.compose(fiberHooks))
       }
 
       _runtime = IORuntime.global
