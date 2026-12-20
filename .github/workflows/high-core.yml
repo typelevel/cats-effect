@@ -1,0 +1,70 @@
+name: High-core tests
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  jvm:
+    name: JVM (Scala ${{ matrix.scala }})
+    if: >-
+      case(
+        github.ref_type == 'tag', !github.event.deleted,
+        github.event.action == 'labeled', github.event.label.name == 'Cirrus JVM',
+        contains(github.event.pull_request.labels.*.name, 'Cirrus JVM')
+      )
+    runs-on: &high-core-runner ubuntu-24.04-arm-8-cores
+    timeout-minutes: 60
+    strategy: &scala-matrix
+      fail-fast: false
+      matrix:
+        scala: ['2.13', '3']
+    concurrency:
+      group: high-core-jvm-${{ github.ref }}-${{ matrix.scala }}
+      cancel-in-progress: true
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &setup-sbt
+        uses: sbt/setup-sbt@v1
+      - &setup-java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: sbt
+      - run: sbt '++ ${{ matrix.scala }}' testsJVM/test ioAppTestsJVM/test
+
+  native:
+    name: Native (Scala ${{ matrix.scala }})
+    if: >-
+      case(
+        github.ref_type == 'tag', !github.event.deleted,
+        github.event.action == 'labeled', github.event.label.name == 'Cirrus Native',
+        contains(github.event.pull_request.labels.*.name, 'Cirrus Native')
+      )
+    runs-on: *high-core-runner
+    timeout-minutes: 60
+    strategy: *scala-matrix
+    concurrency:
+      group: high-core-native-${{ github.ref }}-${{ matrix.scala }}
+      cancel-in-progress: true
+    steps:
+      - *checkout
+      - *setup-sbt
+      - *setup-java
+      - name: Install LLVM 15 for Scala Native
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-15 llvm-15
+      - run: sbt '++ ${{ matrix.scala }}' testsNative/test ioAppTestsNative/test
+        env:
+          LLVM_BIN: /usr/lib/llvm-15/bin

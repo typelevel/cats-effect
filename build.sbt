@@ -130,6 +130,12 @@ ThisBuild / tlCiReleaseBranches := Nil
 
 ThisBuild / githubWorkflowArtifactDownloadExtraKeys += "ci"
 
+ThisBuild / githubWorkflowPublishPreamble +=
+  WorkflowStep.Run(
+    List("scripts/wait-for-high-core.sh"),
+    name = Some("Wait for high-core tests")
+  )
+
 val OldGuardJava = JavaSpec.temurin("8")
 val LTSJava = JavaSpec.temurin("11")
 val LatestJava = JavaSpec.temurin("17")
