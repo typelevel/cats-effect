@@ -30,6 +30,59 @@ class FiberHooksSuite extends BaseSuite {
 
   import FiberHooksSuite._
 
+  real("onStart supplies stable distinct fiber identities before execution") {
+    IOLocal(0).flatMap { local =>
+      List(1, 2, 3).traverse_ { count =>
+        val starts = new ConcurrentLinkedQueue[(Int, Int)]()
+        val identities = new ConcurrentLinkedQueue[FiberLocals]()
+        val changes = new AtomicInteger()
+        def known(locals: FiberLocals): Boolean = toList(identities).exists(_ eq locals)
+        def hook(index: Int): FiberHooks = new FiberHooks {
+          override def onStart(locals: FiberLocals): Unit = {
+            if (index == 1) {
+              assert(!known(locals), "fiber was started more than once")
+              identities.add(locals)
+            } else assert(known(locals))
+            starts.add((index, locals.getLocal(local)))
+            ()
+          }
+          def onResume(locals: FiberLocals): AnyRef = {
+            assert(known(locals), "resume did not receive the creation identity")
+            null
+          }
+          def onLocalsChange(locals: FiberLocals): Unit = {
+            assert(known(locals), "change did not receive the creation identity")
+            changes.incrementAndGet()
+            ()
+          }
+          def onSuspend(token: AnyRef): Unit = ()
+        }
+        withHooks((1 to count).map(hook): _*) { rt =>
+          val program = for {
+            root <- local.get
+            _ <- local.set(42)
+            _ <- IO.cede
+            child <- (IO.cede >> local.get).start.flatMap(_.joinWithNever)
+            pair <- IO.racePair(local.get, local.get).flatMap {
+              case Left((a, b)) => (IO.pure(a), b.join).tupled
+              case Right((a, b)) => (a.join, IO.pure(b)).tupled
+            }
+            left <- pair._1.embedNever
+            right <- pair._2.embedNever
+          } yield (root, child, left, right)
+          on(rt)(program).map { result =>
+            assertEquals(result, (0, 42, 42, 42))
+            assertEquals(changes.get(), count)
+            assertEquals(toList(identities).size, 4)
+            val rootEvents = (1 to count).map(i => (i, 0)).toList
+            val childEvents = (1 to count).map(i => (i, 42)).toList
+            assertEquals(toList(starts), rootEvents ++ List.fill(3)(childEvents).flatten)
+          }
+        }
+      }
+    }
+  }
+
   def withHooks[A](hooks: FiberHooks*)(f: IORuntime => IO[A]): IO[A] =
     Resource
       .make(IO {

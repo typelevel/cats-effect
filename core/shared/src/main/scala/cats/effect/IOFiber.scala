@@ -117,6 +117,11 @@ private final class IOFiber[A](
 
   def getLocal[B](local: IOLocal[B]): B = local.getOrDefault(localState)
 
+  private[effect] def startHooks(): Unit = {
+    val hooks = runtime.fiberHooks
+    if (hooks ne null) hooks.onStart(this)
+  }
+
   override def run(): Unit = {
     // insert a read barrier after every async boundary
     readBarrier()
@@ -920,6 +925,8 @@ private final class IOFiber[A](
 
           // println(s"<$name> spawning <$childName>")
 
+          fiber.startHooks()
+
           scheduleFiber(ec, fiber)
 
           runLoop(succeeded(fiber, 0), nextCancelation, nextAutoCede)
@@ -952,6 +959,9 @@ private final class IOFiber[A](
 
                   fiberA.setCallback(oc => cb(Right(Left((oc, fiberB)))))
                   fiberB.setCallback(oc => cb(Right(Right((fiberA, oc)))))
+
+                  fiberA.startHooks()
+                  fiberB.startHooks()
 
                   scheduleFiber(ec, fiberA)
                   scheduleFiber(ec, fiberB)

@@ -17,6 +17,8 @@
 package cats.effect
 package unsafe
 
+import org.typelevel.scalaccompat.annotation._
+
 /**
  * Hooks for fiber execution slices and changes to [[IOLocal]] state. A slice is a contiguous
  * period of execution on one thread.
@@ -29,8 +31,9 @@ package unsafe
  * Slices can nest on one thread, so `onSuspend` must restore the previous thread state.
  *
  * A fiber may resume on another thread before its previous `onSuspend` completes. Cleanup must
- * use the token, not the fiber's current state. The [[FiberLocals]] view is valid only during
- * the callback and must not be retained.
+ * use the token, not the fiber's current state. The read-only [[FiberLocals]] view is valid
+ * only during the callback receiving it. Its identity may be retained to associate external
+ * state with the fiber; retaining it does not permit reading locals outside callbacks.
  *
  * Callbacks must be cheap, non-blocking, and must not throw. Implementations must contain their
  * own failures: the runtime does not recover from hook exceptions, which can leave a fiber
@@ -54,6 +57,14 @@ abstract class FiberHooks {
    * Called after the slice ends. Restore the thread state from the matching [[onResume]] token.
    */
   def onSuspend(token: AnyRef): Unit
+
+  /**
+   * Called once on the creating thread after inheriting locals and before scheduling. Applies
+   * to roots, `start`, and both `racePair` children. Receives the same read-only object as
+   * execution callbacks for this fiber. The default implementation does nothing.
+   */
+  @nowarn212
+  def onStart(locals: FiberLocals): Unit = ()
 }
 
 object FiberHooks {
@@ -68,6 +79,11 @@ object FiberHooks {
     }
 
   private final class Pair(first: FiberHooks, second: FiberHooks) extends FiberHooks {
+    override def onStart(locals: FiberLocals): Unit = {
+      first.onStart(locals)
+      second.onStart(locals)
+    }
+
     def onResume(locals: FiberLocals): AnyRef = {
       val firstToken = first.onResume(locals)
       val secondToken = second.onResume(locals)
@@ -94,6 +110,14 @@ object FiberHooks {
   private final class PairToken(val first: AnyRef, val second: AnyRef)
 
   private final class Composite(hooks: Array[FiberHooks]) extends FiberHooks {
+    override def onStart(locals: FiberLocals): Unit = {
+      var i = 0
+      while (i < hooks.length) {
+        hooks(i).onStart(locals)
+        i += 1
+      }
+    }
+
     def onResume(locals: FiberLocals): AnyRef = {
       var tokens: Array[AnyRef] = null
       var i = 0
