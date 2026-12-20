@@ -73,6 +73,7 @@ private final class IOFiber[A](
     rt: IORuntime
 ) extends IOFiberPlatform[A]
     with FiberIO[A]
+    with FiberLocals
     with Runnable {
   /* true when fiber blocking (ensures that we only unblock *once*) */
   suspended: AtomicBoolean =>
@@ -108,11 +109,25 @@ private final class IOFiber[A](
 
   def getLocalState(): IOLocalState = localState
 
-  def setLocalState(s: IOLocalState): Unit = localState = s
+  def setLocalState(s: IOLocalState): Unit = {
+    val changed = s ne localState
+    localState = s
+    if (changed) hooksLocalsChange()
+  }
+
+  def getLocal[B](local: IOLocal[B]): B = local.getOrDefault(localState)
+
+  private[effect] def startHooks(): Unit = {
+    val hooks = runtime.fiberHooks
+    if (hooks ne null) hooks.onStart(this)
+  }
 
   override def run(): Unit = {
     // insert a read barrier after every async boundary
     readBarrier()
+
+    val hooks = runtime.fiberHooks
+    val hooksToken = if (hooks ne null) hooks.onResume(this) else null
 
     if (TrackFiberContext) {
       IOFiber.setCurrentIOFiber(this)
@@ -130,9 +145,16 @@ private final class IOFiber[A](
       case 8 => () // DoneR
     }
 
+    if (hooks ne null) hooks.onSuspend(hooksToken)
+
     if (TrackFiberContext) {
       IOFiber.setCurrentIOFiber(null)
     }
+  }
+
+  private[this] def hooksLocalsChange(): Unit = {
+    val hooks = runtime.fiberHooks
+    if (hooks ne null) hooks.onLocalsChange(this)
   }
 
   /* backing fields for `cancel` and `join` */
@@ -901,6 +923,8 @@ private final class IOFiber[A](
 
           // println(s"<$name> spawning <$childName>")
 
+          fiber.startHooks()
+
           scheduleFiber(ec, fiber)
 
           runLoop(succeeded(fiber, 0), nextCancelation, nextAutoCede)
@@ -933,6 +957,9 @@ private final class IOFiber[A](
 
                   fiberA.setCallback(oc => cb(Right(Left((oc, fiberB)))))
                   fiberB.setCallback(oc => cb(Right(Right((fiberA, oc)))))
+
+                  fiberA.startHooks()
+                  fiberB.startHooks()
 
                   scheduleFiber(ec, fiberA)
                   scheduleFiber(ec, fiberB)
@@ -1059,7 +1086,9 @@ private final class IOFiber[A](
           val cur = cur0.asInstanceOf[Local[Any]]
 
           val (nextLocalState, value) = cur.f(localState)
+          val changed = nextLocalState ne localState
           localState = nextLocalState
+          if (changed) hooksLocalsChange()
           runLoop(succeeded(value, 0), nextCancelation, nextAutoCede)
 
         case 23 =>
