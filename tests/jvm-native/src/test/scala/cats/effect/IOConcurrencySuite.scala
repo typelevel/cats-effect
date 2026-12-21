@@ -154,30 +154,21 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
       case object TestException extends RuntimeException
 
       val test = for {
-        finalized <- IO.deferred[Unit]
-        result <- IO.deferred[Either[Throwable, List[Int]]]
+        result <- IO.deferred[Either[Throwable, Unit]]
         _ <- List(1, 2)
           .parTraverseN(2) {
             case 1 =>
-              IO.never[Int].onCancel(IO.sleep(1.second) *> finalized.complete(()).void)
+              IO.never[Int].onCancel(IO.sleep(1.second) *> result.complete(().asRight).void)
             case 2 =>
               IO.sleep(1.second) *> IO.raiseError[Int](TestException)
           }
-          .attempt
-          .flatMap(result.complete)
+          .onError { case t => result.complete(t.asLeft).void }
           .start
-        // kick off the traverse
-        _ <- IO(ticker.ctx.tick())
-        // advance 1 second and tick; this will cause (2) to throw, but (1) is still running
-        _ <- IO(ticker.ctx.advanceAndTick(1.second))
-        resultBeforeCleanup <- result.tryGet
-        // advance another second to allow finalizers to run
-        _ <- IO(ticker.ctx.advanceAndTick(1.second))
-        _ <- finalized.get
+        _ <- IO(ticker.ctx.tickAll())
         resultAfterCleanup <- result.get
-      } yield (resultBeforeCleanup, resultAfterCleanup)
+      } yield resultAfterCleanup
 
-      assertCompleteAs(test, (None, Left(TestException)))
+      assertCompleteAs(test, Right(()))
     }
 
     real("interrupt well-behaved blocking synchronous effect") {
