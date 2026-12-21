@@ -426,16 +426,10 @@ private[effect] final class WorkerThread[P <: AnyRef](
       }
 
       if (permissionToSteal) {
-        // update the current time
-        now = System.nanoTime()
-
-        // First try to steal some expired timers.
-        val stoleTimers = pool.stealTimers(now, rnd)
-
         // Try stealing fibers from other worker threads.
         val fiber = pool.stealFromOtherWorkerThread(index, rnd, self)
 
-        if (stoleTimers || (fiber ne null)) {
+        if (fiber ne null) {
           // Successful steal. Announce that the current thread is no longer
           // looking for work.
           pool.transitionWorkerFromSearching(rnd)
@@ -530,16 +524,10 @@ private[effect] final class WorkerThread[P <: AnyRef](
         // The permission is held implicitly by threads right after they
         // have been woken up.
 
-        // update the current time
-        now = System.nanoTime()
-
-        // First try to steal some expired timers.
-        val stoleTimers = pool.stealTimers(now, rnd)
-
         // Try stealing fibers from other worker threads.
         val fiber = pool.stealFromOtherWorkerThread(index, rnd, self)
 
-        if (stoleTimers || (fiber ne null)) {
+        if (fiber ne null) {
           // Successful steal. Announce that the current thread is no longer
           // looking for work.
           pool.transitionWorkerFromSearching(rnd)
