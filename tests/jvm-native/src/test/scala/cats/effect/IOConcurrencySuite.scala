@@ -162,7 +162,8 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
             case 2 =>
               IO.sleep(1.second) *> IO.raiseError[Int](TestException)
           }
-          .onError { case t => result.complete(t.asLeft).void }
+          .void
+          .recoverWith { case t: Throwable => result.complete(t.asLeft).void }
           .start
         _ <- IO(ticker.ctx.tickAll())
         resultAfterCleanup <- result.get
