@@ -391,6 +391,24 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
       }
     }
 
+    testUnit("survive an interrupt flag leaked by a blocking action") {
+      val (pool, _, shutdown) = IORuntime.createWorkStealingComputeThreadPool(threads = 4)
+
+      implicit val runtime: IORuntime = IORuntime.builder().setCompute(pool, shutdown).build()
+
+      try {
+        val load = (IO.sleep(1.milli) *> IO.blocking(Thread.sleep(1))).replicateA_(500)
+        val leak =
+          (IO.sleep(1.milli) *> IO.blocking(Thread.currentThread().interrupt()))
+            .replicateA_(500)
+
+        val test = load.attempt.parReplicateA_(32).both(leak.attempt)
+        assert(test.unsafeRunTimed(20.seconds).nonEmpty)
+      } finally {
+        runtime.shutdown()
+      }
+    }
+
     // this test ensures that we always see the timer, even when it fires just as we're about to park
     testUnit("run a timer when detecting just prior to park") {
       val (pool, _, shutdown) = IORuntime.createWorkStealingComputeThreadPool(threads = 1)
