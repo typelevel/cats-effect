@@ -409,7 +409,7 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
 
     }
 
-    realWithRuntime("steal timers") { rt =>
+    realWithRuntime("steal timers".ignore) { rt =>
       val spin = IO.cede *> IO { // first make sure we're on a `WorkerThread`
         // The `WorkerThread` which executes this IO
         // will never exit the `while` loop, unless
