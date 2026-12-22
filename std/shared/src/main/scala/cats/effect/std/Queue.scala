@@ -1011,20 +1011,26 @@ object Queue {
   }
 
   // ported with love from https://github.com/JCTools/JCTools/blob/master/jctools-core/src/main/java/org/jctools/queues/MpmcArrayQueue.java
-  private[effect] final class UnsafeBounded[A](bound: Int) {
+  private[effect] final class UnsafeBounded[A](bound: Int, start: Long) {
+
+    def this(bound: Int) = this(bound, 0L)
+
     require(bound > 1, "bound must be > 1")
 
     private[this] val buffer = new Array[AnyRef](bound)
 
     private[this] val sequenceBuffer = new AtomicLongArray(bound)
-    private[this] val head = new AtomicLong(0)
-    private[this] val tail = new AtomicLong(0)
+    private[this] val head = new AtomicLong(start)
+    private[this] val tail = new AtomicLong(start)
 
     private[this] val LookAheadStep = Math.max(2, Math.min(bound / 4, 4096)) // TODO tunable
 
     private[this] val FailureSignal = cats.effect.std.FailureSignal // prefetch
 
-    0.until(bound).foreach(i => sequenceBuffer.set(i, i.toLong))
+    0.until(bound).foreach { i =>
+      val idx = start + i
+      sequenceBuffer.set(project(idx), idx)
+    }
 
     def debug(): String = buffer.mkString("[", ", ", "]")
 
@@ -1184,7 +1190,7 @@ object Queue {
     }
 
     private[this] def project(idx: Long): Int =
-      ((idx & Int.MaxValue) % bound).toInt
+      (idx % bound).toInt
   }
 
   implicit def catsInvariantForQueue[F[_]: Functor]: Invariant[Queue[F, *]] =
