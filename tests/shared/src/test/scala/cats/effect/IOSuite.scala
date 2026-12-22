@@ -2785,9 +2785,8 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
       val io = Resource.make(IO.unit)(_ => IO { released = true }).use(_ => IO.never[Unit])
       val rest = remainder(io)
       val test = for {
-        started <- Deferred[IO, Unit]
-        f <- (started.complete(()) *> rest).start
-        _ <- started.get
+        f <- rest.start
+        _ <- IO(ticker.ctx.tickAll())
         _ <- f.cancel
       } yield ()
       assertCompleteAs(test, ())
@@ -2819,9 +2818,8 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
     val io = (IO.cede *> IO.never[Unit]).onCancel(IO { fin = true })
     val rest = remainder(io)
     val test = for {
-      started <- Deferred[IO, Unit]
-      f <- (started.complete(()) *> rest).start
-      _ <- started.get
+      f <- rest.start
+      _ <- IO(ticker.ctx.tickAll())
       _ <- f.cancel
     } yield ()
     assertCompleteAs(test, ())
