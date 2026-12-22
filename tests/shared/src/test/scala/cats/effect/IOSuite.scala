@@ -2894,6 +2894,26 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
     assertCompleteAs(test, ())
   }
 
+  ticked("syncStep - a remainder run inside itself restores the outer poll") {
+    implicit ticker =>
+      var nested = false
+      lazy val rest: IO[Unit] = remainder(IO.uncancelable { poll =>
+        IO.cede *> IO.defer {
+          if (nested) IO.unit
+          else {
+            nested = true
+            rest *> poll(IO.never[Unit])
+          }
+        }
+      })
+      val test = for {
+        f <- rest.start
+        _ <- IO.sleep(1.second)
+        _ <- f.cancel
+      } yield ()
+      assertCompleteAs(test, ())
+  }
+
   ticked("syncStep - running a remainder leaves no IOLocal state behind") { implicit ticker =>
     val io = IO.uncancelable(poll => IO.cede *> poll(IO.unit))
     val rest = remainder(io)

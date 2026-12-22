@@ -2460,7 +2460,9 @@ private object SyncStep {
         val local = deferred.local
         local.getAndSet(poll).flatMap { previous =>
           // explicit type needed for Scala 2.12
-          val restore: IO[Unit] = if (previous == null) local.reset else local.set(previous)
+          val restore: IO[Unit] =
+            // set(null) would leave an entry in the fiber's state
+            if (previous == null) local.reset else local.set(previous)
           // attempt, not guarantee: we are masked, so a cancel can only happen at a poll inside
           // rest, and then the fiber ends, so the skipped restore does not matter
           (rest.attempt <* restore).rethrow
