@@ -2463,9 +2463,8 @@ private object SyncStep {
           val restore: IO[Unit] =
             // set(null) would leave an entry in the fiber's state
             if (previous == null) local.reset else local.set(previous)
-          // attempt, not guarantee: we are masked, so a cancel can only happen at a poll inside
-          // rest, and then the fiber ends, so the skipped restore does not matter
-          (rest.attempt <* restore).rethrow
+          // no restore on cancelation: the fiber ends, and its state with it
+          rest.attemptTap(_ => restore)
         }
       }
     }

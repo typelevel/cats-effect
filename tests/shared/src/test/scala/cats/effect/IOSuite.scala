@@ -2921,6 +2921,13 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
     assertCompleteAs(stateSize, 0)
   }
 
+  ticked("syncStep - a failed remainder leaves no IOLocal state behind") { implicit ticker =>
+    val io = IO.uncancelable(_ => IO.cede *> IO.raiseError[Unit](new RuntimeException))
+    val rest = remainder(io)
+    val stateSize = rest.attempt *> IO.Local[Int](state => (state, state.size))
+    assertCompleteAs(stateSize, 0)
+  }
+
   real("fiber repeated yielding test") {
     def yieldUntil(ref: Ref[IO, Boolean]): IO[Unit] =
       ref.get.flatMap(b => if (b) IO.unit else IO.cede *> yieldUntil(ref))
