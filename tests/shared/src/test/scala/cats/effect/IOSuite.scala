@@ -2877,15 +2877,14 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
       assertNonTerminate(test)
   }
 
-  ticked("syncStep - a remainder stepped twice still unmasks") { implicit ticker =>
-    val io = IO.uncancelable(poll => IO.sleep(1.second) *> poll(IO.never[Unit]))
+  ticked("syncStep - a remainder stepped twice is cancelable only in poll") { implicit ticker =>
+    var completed = false
+    val io = IO.uncancelable { poll =>
+      IO.canceled *> IO { completed = true } *> poll(IO.never[Unit])
+    }
     val rest = remainder(remainder(io))
-    val test = for {
-      f <- rest.start
-      _ <- IO.sleep(2.seconds)
-      _ <- f.cancel
-    } yield ()
-    assertCompleteAs(test, ())
+    assertSelfCancel(rest)
+    assert(completed)
   }
 
   ticked("syncStep - a remainder run inside itself restores the outer poll") {
