@@ -2794,15 +2794,11 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
   }
 
   ticked("syncStep - remainder stays uncancelable") { implicit ticker =>
-    val io = IO.uncancelable(_ => IO.never[Unit])
+    var completed = false
+    val io = IO.uncancelable(_ => IO.canceled *> IO { completed = true })
     val rest = remainder(io)
-    val test = for {
-      started <- Deferred[IO, Unit]
-      f <- (started.complete(()) *> rest).start
-      _ <- started.get
-      _ <- f.cancel
-    } yield ()
-    assertNonTerminate(test)
+    assertSelfCancel(rest)
+    assert(completed)
   }
 
   ticked("syncStep - remainder keeps the use body cancelable") { implicit ticker =>
