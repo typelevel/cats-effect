@@ -150,6 +150,28 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
           IO(fail("parTraverseN_ did not short-circuit on error")))
     }
 
+    ticked("parTraverseN waits for finalizers after an error") { implicit ticker =>
+      case object TestException extends RuntimeException
+
+      val test = for {
+        result <- IO.deferred[Either[Throwable, Unit]]
+        _ <- List(1, 2)
+          .parTraverseN(2) {
+            case 1 =>
+              IO.never[Int].onCancel(IO.sleep(1.second) *> result.complete(().asRight).void)
+            case 2 =>
+              IO.sleep(1.second) *> IO.raiseError[Int](TestException)
+          }
+          .void
+          .recoverWith { case t: Throwable => result.complete(t.asLeft).void }
+          .start
+        _ <- IO(ticker.ctx.tickAll())
+        resultAfterCleanup <- result.get
+      } yield resultAfterCleanup
+
+      assertCompleteAs(test, Right(()))
+    }
+
     real("interrupt well-behaved blocking synchronous effect") {
       var interrupted = true
       val latch = new CountDownLatch(1)
