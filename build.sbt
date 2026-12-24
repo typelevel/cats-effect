@@ -22,6 +22,7 @@ import org.openqa.selenium.chrome.ChromeOptions
 import org.openqa.selenium.firefox.{FirefoxOptions, FirefoxProfile}
 import org.scalajs.jsenv.nodejs.NodeJSEnv
 import org.scalajs.jsenv.selenium.SeleniumJSEnv
+import org.typelevel.sbt.gha.{Permissions, PermissionValue}
 import sbtcrossproject.CrossProject
 import scala.scalanative.build._
 
@@ -130,12 +131,6 @@ ThisBuild / tlCiReleaseBranches := Nil
 
 ThisBuild / githubWorkflowArtifactDownloadExtraKeys += "ci"
 
-ThisBuild / githubWorkflowPublishPreamble +=
-  WorkflowStep.Run(
-    List("scripts/wait-for-high-core.sh"),
-    name = Some("Wait for high-core tests")
-  )
-
 val OldGuardJava = JavaSpec.temurin("8")
 val ScalaJava = JavaSpec.temurin("17") // minimum JDK version for Scala 3 / JS / Native support
 val LTSJava = JavaSpec.temurin("25")
@@ -143,11 +138,7 @@ val ScalaJSJava = OldGuardJava
 val ScalaNativeJava = OldGuardJava
 val GraalVM = JavaSpec.graalvm("25")
 
-ThisBuild / githubWorkflowJavaVersions := Seq(
-  OldGuardJava,
-  ScalaJava,
-  LTSJava,
-  GraalVM)
+ThisBuild / githubWorkflowJavaVersions := Seq(OldGuardJava, ScalaJava, LTSJava, GraalVM)
 ThisBuild / githubWorkflowOSes := Seq(PrimaryOS, ArmOS, Windows, MacOS)
 
 ThisBuild / githubWorkflowBuildPreamble ++= Seq(
@@ -246,7 +237,7 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
         MatrixExclude(Map("os" -> Windows, "scala" -> scala, "ci" -> CI.JVM.command)),
         MatrixExclude(Map("os" -> MacOS, "scala" -> scala, "ci" -> CI.JVM.command)))
     } ++ Seq(
-      MatrixExclude(Map("os" -> MacOS, "java" -> OldGuardJava.render)),
+      MatrixExclude(Map("os" -> MacOS, "java" -> OldGuardJava.render))
     )
 
   val jsScalaFilters = for {
@@ -288,6 +279,31 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
 
   scalaJavaFilters ++ armFilters ++ windowsAndMacScalaFilters ++ jsScalaFilters ++ jsJavaAndOSFilters ++ nativeJavaAndOSFilters
 }
+
+val highCoreJobs = List("JVM", "Native").map { platform =>
+  val label = s"High-core $platform"
+  val java = List(ScalaJava)
+  WorkflowJob(
+    s"high-core-${platform.toLowerCase}",
+    label,
+    cond = Some(
+      "(github.ref_type == 'tag' && !github.event.deleted) || " +
+        s"contains(github.event.pull_request.labels.*.name, '$label')"),
+    oses = List("ubuntu-26.04-highcore", "ubuntu-26.04-arm-highcore"),
+    scalas = List(Scala213, Scala3),
+    javas = java,
+    matrixFailFast = Some(false),
+    timeoutMinutes = Some(60),
+    permissions =
+      Some(Permissions.Specify.defaultRestrictive.withPackages(PermissionValue.None)),
+    steps = List(WorkflowStep.CheckoutFull, WorkflowStep.SetupSbt) ++
+      WorkflowStep.SetupJava(java) :+
+      WorkflowStep.Sbt(List(s"tests$platform/test", s"ioAppTests$platform/test"))
+  )
+}
+
+ThisBuild / githubWorkflowAddedJobs ++= highCoreJobs
+ThisBuild / githubWorkflowPublishNeeds ++= highCoreJobs.map(_.id)
 
 lazy val useJSEnv =
   settingKey[JSEnv]("Use Node.js or a headless browser for running Scala.js tests")
