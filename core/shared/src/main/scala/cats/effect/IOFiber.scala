@@ -647,6 +647,11 @@ private final class IOFiber[A](
               e
             }
 
+            result match {
+              case Left(t) if !UnsafeNonFatal(t) => onFatalFailure(t)
+              case _ => ()
+            }
+
             /*
              * We *need* to own the runloop to resume `get`, so we CAS loop
              * on `suspended` (via `resume`) to handle the race where `get`
@@ -868,12 +873,12 @@ private final class IOFiber[A](
 
             if (!shouldFinalize()) {
               /* we weren't canceled, so resume the runloop */
-              val next = result match {
-                case Left(t) => failed(t, 0)
-                case Right(a) => succeeded(a, 0)
+              result match {
+                case Left(t) =>
+                  runLoop(failed(t, 0), nextCancelation, nextAutoCede)
+                case Right(a) =>
+                  runLoop(succeeded(a, 0), nextCancelation, nextAutoCede)
               }
-
-              runLoop(next, nextCancelation, nextAutoCede)
             } else if (outcome == null) {
               /*
                * we were canceled, but `cancel` cannot run the finalisers
