@@ -137,18 +137,16 @@ ThisBuild / githubWorkflowPublishPreamble +=
   )
 
 val OldGuardJava = JavaSpec.temurin("8")
-val LTSJava = JavaSpec.temurin("11")
-val LatestJava = JavaSpec.temurin("17")
-val LoomJava = JavaSpec.temurin("21")
+val ScalaJava = JavaSpec.temurin("17") // minimum JDK version for Scala 3 / JS / Native support
+val LTSJava = JavaSpec.temurin("25")
 val ScalaJSJava = OldGuardJava
 val ScalaNativeJava = OldGuardJava
-val GraalVM = JavaSpec.graalvm("21")
+val GraalVM = JavaSpec.graalvm("25")
 
 ThisBuild / githubWorkflowJavaVersions := Seq(
   OldGuardJava,
+  ScalaJava,
   LTSJava,
-  LatestJava,
-  LoomJava,
   GraalVM)
 ThisBuild / githubWorkflowOSes := Seq(PrimaryOS, ArmOS, Windows, MacOS)
 
@@ -188,7 +186,7 @@ ThisBuild / githubWorkflowBuild := Seq("JVM", "JS", "Native").map { platform =>
   WorkflowStep.Sbt(
     List("docs/mdoc"),
     cond = Some(
-      s"(matrix.scala == '$Scala213' || matrix.scala == '$Scala3') && matrix.ci == 'ciJVM' && matrix.java == '${LatestJava.render}'")
+      s"(matrix.scala == '$Scala213' || matrix.scala == '$Scala3') && matrix.ci == 'ciJVM' && matrix.java == '${ScalaJava.render}'")
   ),
   WorkflowStep.Run(
     List("example/test-jvm.sh ${{ matrix.scala }}"),
@@ -234,11 +232,11 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
   val scalaJavaFilters = for {
     scala <- (ThisBuild / githubWorkflowScalaVersions).value.filterNot(Set(Scala213))
     java <- (ThisBuild / githubWorkflowJavaVersions).value.filterNot(Set(OldGuardJava))
-    if !(scala == Scala3 && (java == LatestJava || java == GraalVM))
+    if !(scala == Scala3 && (java == ScalaJava || java == GraalVM))
   } yield MatrixExclude(Map("scala" -> scala, "java" -> java.render))
 
   val armFilters =
-    (ThisBuild / githubWorkflowJavaVersions).value.filterNot(Set(LatestJava)).map { java =>
+    (ThisBuild / githubWorkflowJavaVersions).value.filterNot(Set(ScalaJava)).map { java =>
       MatrixExclude(Map("os" -> ArmOS, "java" -> java.render))
     }
 
@@ -249,7 +247,6 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
         MatrixExclude(Map("os" -> MacOS, "scala" -> scala, "ci" -> CI.JVM.command)))
     } ++ Seq(
       MatrixExclude(Map("os" -> MacOS, "java" -> OldGuardJava.render)),
-      MatrixExclude(Map("os" -> MacOS, "java" -> LTSJava.render))
     )
 
   val jsScalaFilters = for {
@@ -277,7 +274,7 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
     val javaFilters = for {
       java <- (ThisBuild / githubWorkflowJavaVersions).value.filterNot(Set(ScalaNativeJava))
       os <- (ThisBuild / githubWorkflowOSes).value
-      if !(Set(ArmOS, MacOS).contains(os) && java == LatestJava)
+      if !(Set(ArmOS, MacOS).contains(os) && java == ScalaJava)
     } yield MatrixExclude(Map("ci" -> ci, "java" -> java.render, "os" -> os))
 
     val osFilters = Seq(

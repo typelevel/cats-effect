@@ -33,34 +33,23 @@ jobs:
           - windows-2022
           - macos-15
         scala: [3.3.4, 2.12.20, 2.13.18]
-        java:
-          - temurin@8
-          - temurin@11
-          - temurin@17
-          - temurin@21
-          - graalvm@21
+        java: [temurin@8, temurin@17, temurin@25, graalvm@25]
         ci: [ciJVM, ciNative, ciJS, ciFirefox, ciChrome]
         exclude:
           - scala: 3.3.4
-            java: temurin@11
-          - scala: 3.3.4
-            java: temurin@21
-          - scala: 2.12.20
-            java: temurin@11
+            java: temurin@25
           - scala: 2.12.20
             java: temurin@17
           - scala: 2.12.20
-            java: temurin@21
+            java: temurin@25
           - scala: 2.12.20
-            java: graalvm@21
+            java: graalvm@25
           - os: ubuntu-22.04-arm
             java: temurin@8
           - os: ubuntu-22.04-arm
-            java: temurin@11
+            java: temurin@25
           - os: ubuntu-22.04-arm
-            java: temurin@21
-          - os: ubuntu-22.04-arm
-            java: graalvm@21
+            java: graalvm@25
           - os: windows-2022
             scala: 3.3.4
             ci: ciJVM
@@ -75,8 +64,6 @@ jobs:
             ci: ciJVM
           - os: macos-15
             java: temurin@8
-          - os: macos-15
-            java: temurin@11
           - ci: ciFirefox
             scala: 3.3.4
           - ci: ciChrome
@@ -86,13 +73,11 @@ jobs:
           - ci: ciChrome
             scala: 2.12.20
           - ci: ciJS
-            java: temurin@11
-          - ci: ciJS
             java: temurin@17
           - ci: ciJS
-            java: temurin@21
+            java: temurin@25
           - ci: ciJS
-            java: graalvm@21
+            java: graalvm@25
           - os: ubuntu-22.04-arm
             ci: ciJS
           - os: windows-2022
@@ -100,13 +85,11 @@ jobs:
           - os: macos-15
             ci: ciJS
           - ci: ciFirefox
-            java: temurin@11
-          - ci: ciFirefox
             java: temurin@17
           - ci: ciFirefox
-            java: temurin@21
+            java: temurin@25
           - ci: ciFirefox
-            java: graalvm@21
+            java: graalvm@25
           - os: ubuntu-22.04-arm
             ci: ciFirefox
           - os: windows-2022
@@ -114,13 +97,11 @@ jobs:
           - os: macos-15
             ci: ciFirefox
           - ci: ciChrome
-            java: temurin@11
-          - ci: ciChrome
             java: temurin@17
           - ci: ciChrome
-            java: temurin@21
+            java: temurin@25
           - ci: ciChrome
-            java: graalvm@21
+            java: graalvm@25
           - os: ubuntu-22.04-arm
             ci: ciChrome
           - os: windows-2022
@@ -128,46 +109,34 @@ jobs:
           - os: macos-15
             ci: ciChrome
           - ci: ciNative
-            java: temurin@11
+            java: temurin@17
             os: ubuntu-latest
           - ci: ciNative
-            java: temurin@11
-            os: ubuntu-22.04-arm
-          - ci: ciNative
-            java: temurin@11
+            java: temurin@17
             os: windows-2022
           - ci: ciNative
-            java: temurin@11
+            java: temurin@25
+            os: ubuntu-latest
+          - ci: ciNative
+            java: temurin@25
+            os: ubuntu-22.04-arm
+          - ci: ciNative
+            java: temurin@25
+            os: windows-2022
+          - ci: ciNative
+            java: temurin@25
             os: macos-15
           - ci: ciNative
-            java: temurin@17
+            java: graalvm@25
             os: ubuntu-latest
           - ci: ciNative
-            java: temurin@17
-            os: windows-2022
-          - ci: ciNative
-            java: temurin@21
-            os: ubuntu-latest
-          - ci: ciNative
-            java: temurin@21
+            java: graalvm@25
             os: ubuntu-22.04-arm
           - ci: ciNative
-            java: temurin@21
+            java: graalvm@25
             os: windows-2022
           - ci: ciNative
-            java: temurin@21
-            os: macos-15
-          - ci: ciNative
-            java: graalvm@21
-            os: ubuntu-latest
-          - ci: ciNative
-            java: graalvm@21
-            os: ubuntu-22.04-arm
-          - ci: ciNative
-            java: graalvm@21
-            os: windows-2022
-          - ci: ciNative
-            java: graalvm@21
+            java: graalvm@25
             os: macos-15
           - os: ubuntu-22.04-arm
             ci: ciNative
@@ -207,20 +176,6 @@ jobs:
         shell: bash
         run: sbt +update
 
-      - name: Setup Java (temurin@11)
-        id: setup-java-temurin-11
-        if: matrix.java == 'temurin@11'
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 11
-          cache: sbt
-
-      - name: sbt update
-        if: matrix.java == 'temurin@11' && steps.setup-java-temurin-11.outputs.cache-hit == 'false'
-        shell: bash
-        run: sbt +update
-
       - name: Setup Java (temurin@17)
         id: setup-java-temurin-17
         if: matrix.java == 'temurin@17'
@@ -235,31 +190,31 @@ jobs:
         shell: bash
         run: sbt +update
 
-      - name: Setup Java (temurin@21)
-        id: setup-java-temurin-21
-        if: matrix.java == 'temurin@21'
+      - name: Setup Java (temurin@25)
+        id: setup-java-temurin-25
+        if: matrix.java == 'temurin@25'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
           cache: sbt
 
       - name: sbt update
-        if: matrix.java == 'temurin@21' && steps.setup-java-temurin-21.outputs.cache-hit == 'false'
+        if: matrix.java == 'temurin@25' && steps.setup-java-temurin-25.outputs.cache-hit == 'false'
         shell: bash
         run: sbt +update
 
-      - name: Setup Java (graalvm@21)
-        id: setup-java-graalvm-21
-        if: matrix.java == 'graalvm@21'
+      - name: Setup Java (graalvm@25)
+        id: setup-java-graalvm-25
+        if: matrix.java == 'graalvm@25'
         uses: actions/setup-java@v5
         with:
           distribution: graalvm
-          java-version: 21
+          java-version: 25
           cache: sbt
 
       - name: sbt update
-        if: matrix.java == 'graalvm@21' && steps.setup-java-graalvm-21.outputs.cache-hit == 'false'
+        if: matrix.java == 'graalvm@25' && steps.setup-java-graalvm-25.outputs.cache-hit == 'false'
         shell: bash
         run: sbt +update
 
@@ -324,7 +279,7 @@ jobs:
         run: example/test-native.sh ${{ matrix.scala }}
 
       - name: Test GraalVM Native Image
-        if: (matrix.scala == '2.13.18' || matrix.scala == '3.3.4') && matrix.java == 'graalvm@21' && matrix.os == 'ubuntu-latest'
+        if: (matrix.scala == '2.13.18' || matrix.scala == '3.3.4') && matrix.java == 'graalvm@25' && matrix.os == 'ubuntu-latest'
         shell: bash
         run: sbt '++ ${{ matrix.scala }}' graalVMExample/nativeImage graalVMExample/nativeImageRun
 
@@ -387,19 +342,6 @@ jobs:
         if: matrix.java == 'temurin@8' && steps.setup-java-temurin-8.outputs.cache-hit == 'false'
         run: sbt +update
 
-      - name: Setup Java (temurin@11)
-        id: setup-java-temurin-11
-        if: matrix.java == 'temurin@11'
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 11
-          cache: sbt
-
-      - name: sbt update
-        if: matrix.java == 'temurin@11' && steps.setup-java-temurin-11.outputs.cache-hit == 'false'
-        run: sbt +update
-
       - name: Setup Java (temurin@17)
         id: setup-java-temurin-17
         if: matrix.java == 'temurin@17'
@@ -413,30 +355,30 @@ jobs:
         if: matrix.java == 'temurin@17' && steps.setup-java-temurin-17.outputs.cache-hit == 'false'
         run: sbt +update
 
-      - name: Setup Java (temurin@21)
-        id: setup-java-temurin-21
-        if: matrix.java == 'temurin@21'
+      - name: Setup Java (temurin@25)
+        id: setup-java-temurin-25
+        if: matrix.java == 'temurin@25'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
           cache: sbt
 
       - name: sbt update
-        if: matrix.java == 'temurin@21' && steps.setup-java-temurin-21.outputs.cache-hit == 'false'
+        if: matrix.java == 'temurin@25' && steps.setup-java-temurin-25.outputs.cache-hit == 'false'
         run: sbt +update
 
-      - name: Setup Java (graalvm@21)
-        id: setup-java-graalvm-21
-        if: matrix.java == 'graalvm@21'
+      - name: Setup Java (graalvm@25)
+        id: setup-java-graalvm-25
+        if: matrix.java == 'graalvm@25'
         uses: actions/setup-java@v5
         with:
           distribution: graalvm
-          java-version: 21
+          java-version: 25
           cache: sbt
 
       - name: sbt update
-        if: matrix.java == 'graalvm@21' && steps.setup-java-graalvm-21.outputs.cache-hit == 'false'
+        if: matrix.java == 'graalvm@25' && steps.setup-java-graalvm-25.outputs.cache-hit == 'false'
         run: sbt +update
 
       - name: Download target directories (3.3.4, ciJVM)
@@ -615,19 +557,6 @@ jobs:
         if: matrix.java == 'temurin@8' && steps.setup-java-temurin-8.outputs.cache-hit == 'false'
         run: sbt +update
 
-      - name: Setup Java (temurin@11)
-        id: setup-java-temurin-11
-        if: matrix.java == 'temurin@11'
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 11
-          cache: sbt
-
-      - name: sbt update
-        if: matrix.java == 'temurin@11' && steps.setup-java-temurin-11.outputs.cache-hit == 'false'
-        run: sbt +update
-
       - name: Setup Java (temurin@17)
         id: setup-java-temurin-17
         if: matrix.java == 'temurin@17'
@@ -641,30 +570,30 @@ jobs:
         if: matrix.java == 'temurin@17' && steps.setup-java-temurin-17.outputs.cache-hit == 'false'
         run: sbt +update
 
-      - name: Setup Java (temurin@21)
-        id: setup-java-temurin-21
-        if: matrix.java == 'temurin@21'
+      - name: Setup Java (temurin@25)
+        id: setup-java-temurin-25
+        if: matrix.java == 'temurin@25'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
           cache: sbt
 
       - name: sbt update
-        if: matrix.java == 'temurin@21' && steps.setup-java-temurin-21.outputs.cache-hit == 'false'
+        if: matrix.java == 'temurin@25' && steps.setup-java-temurin-25.outputs.cache-hit == 'false'
         run: sbt +update
 
-      - name: Setup Java (graalvm@21)
-        id: setup-java-graalvm-21
-        if: matrix.java == 'graalvm@21'
+      - name: Setup Java (graalvm@25)
+        id: setup-java-graalvm-25
+        if: matrix.java == 'graalvm@25'
         uses: actions/setup-java@v5
         with:
           distribution: graalvm
-          java-version: 21
+          java-version: 25
           cache: sbt
 
       - name: sbt update
-        if: matrix.java == 'graalvm@21' && steps.setup-java-graalvm-21.outputs.cache-hit == 'false'
+        if: matrix.java == 'graalvm@25' && steps.setup-java-graalvm-25.outputs.cache-hit == 'false'
         run: sbt +update
 
       - name: Submit Dependencies
