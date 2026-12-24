@@ -647,6 +647,11 @@ private final class IOFiber[A](
               e
             }
 
+            result match {
+              case Left(t) if !UnsafeNonFatal(t) => onFatalFailure(t)
+              case _ => ()
+            }
+
             /*
              * We *need* to own the runloop to resume `get`, so we CAS loop
              * on `suspended` (via `resume`) to handle the race where `get`
@@ -869,8 +874,6 @@ private final class IOFiber[A](
             if (!shouldFinalize()) {
               /* we weren't canceled, so resume the runloop */
               result match {
-                case Left(t) if !UnsafeNonFatal(t) =>
-                  onFatalFailure(t)
                 case Left(t) =>
                   runLoop(failed(t, 0), nextCancelation, nextAutoCede)
                 case Right(a) =>
@@ -1411,10 +1414,7 @@ private final class IOFiber[A](
 
   private[this] def asyncContinueFailedR(): Unit = {
     val t = objectState.pop().asInstanceOf[Throwable]
-    if (!UnsafeNonFatal(t))
-      onFatalFailure(t)
-    else
-      runLoop(failed(t, 0), runtime.cancelationCheckThreshold, runtime.autoYieldThreshold)
+    runLoop(failed(t, 0), runtime.cancelationCheckThreshold, runtime.autoYieldThreshold)
   }
 
   private[this] def asyncContinueCanceledR(): Unit = {
