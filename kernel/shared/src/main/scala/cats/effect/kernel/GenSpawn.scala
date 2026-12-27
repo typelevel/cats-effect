@@ -358,9 +358,14 @@ trait GenSpawn[F[_], E] extends MonadCancel[F, E] with Unique[F] {
    * of the winner and the [[Fiber]] of the loser. The winner of the race is considered to be
    * the first fiber that completes with an outcome.
    *
-   * [[racePair]] is a cancelation-unsafe function; it is recommended to use the safer variants.
-   * On instances with recoverable cancellation, canceling while waiting for a winner cancels
-   * both participants and returns the first terminal outcome with the other fiber.
+   * [[racePair]] is very low level. You will usually want to use a higher level method.
+   *
+   * [[racePair]] is a cancelation-unsafe function: the caller must cancel the fiber it returns.
+   *
+   * On instances with graceful cancellation, canceling while waiting for a winner cancels both
+   * participants and returns the first terminal outcome with the other fiber. In other
+   * instances, the entire race is canceled; if one of the fibers completes before the
+   * cancellation, its outcome is lost.
    *
    * @param fa
    *   the effect for the first racing fiber
@@ -375,8 +380,12 @@ trait GenSpawn[F[_], E] extends MonadCancel[F, E] with Unique[F] {
 
   /**
    * Races the evaluation of two fibers that returns the [[Outcome]] of the winner. The winner
-   * of the race is considered to be the first fiber that completes with an outcome. The loser
-   * of the race is canceled before returning.
+   * of the race is the first fiber that completes with an outcome. The loser of the race is
+   * canceled before returning.
+   *
+   * On instances with graceful cancellation, canceling while waiting for a winner cancels both
+   * participants and returns the outcomes of each fiber. In other instances, the entire race is
+   * canceled; if one of the fibers completes before the cancellation, its outcome is lost.
    *
    * @param fa
    *   the effect for the first racing fiber
@@ -401,13 +410,18 @@ trait GenSpawn[F[_], E] extends MonadCancel[F, E] with Unique[F] {
    * The semantics of [[race]] are described by the following rules:
    *
    *   1. If the winner completes with [[Outcome.Succeeded]], the race returns the successful
-   *      value. The loser is canceled before returning. 2. If the winner completes with
-   *      [[Outcome.Errored]], the race raises the error. The loser is canceled before
-   *      returning. 3. If the winner completes with [[Outcome.Canceled]], the race returns the
-   *      result of the loser, consistent with the first two rules. 4. If both the winner and
-   *      loser complete with [[Outcome.Canceled]], the race is canceled. 8. If the race is
-   *      masked and is canceled because both participants canceled, the fiber will block
-   *      indefinitely.
+   *      value. The loser is canceled before returning.
+   *   2. If the winner completes with [[Outcome.Errored]], the race raises the error. The loser
+   *      is canceled before returning.
+   *   3. If the winner completes with [[Outcome.Canceled]], the loser is canceled and its
+   *      outcome is returned if already completed.
+   *   4. If both the winner and loser complete with [[Outcome.Canceled]], the race is canceled.
+   *   5. If the race is masked and is canceled because both participants canceled, the fiber
+   *      will block indefinitely.
+   *
+   * On instances with graceful cancellation, canceling while waiting for a winner cancels both
+   * participants and returns a result per the above rules. In other instances, the entire race
+   * is canceled; if one of the fibers completes before the cancellation, its outcome is lost.
    *
    * @param fa
    *   the effect for the first racing fiber
@@ -450,6 +464,10 @@ trait GenSpawn[F[_], E] extends MonadCancel[F, E] with Unique[F] {
    * canceled before one or both participants complete, then then whichever ones are incomplete
    * are canceled.
    *
+   * On instances with graceful cancellation, canceling while waiting for a winner cancels both
+   * participants and returns a result per the above rules. In other instances, the entire race
+   * is canceled; if one of the fibers completes before the cancellation, its outcome is lost.
+   *
    * @param fa
    *   the effect for the first racing fiber
    * @param fb
@@ -474,15 +492,23 @@ trait GenSpawn[F[_], E] extends MonadCancel[F, E] with Unique[F] {
    * The following rules describe the semantics of [[both]]:
    *
    *   1. If the winner completes with [[Outcome.Succeeded]], the race waits for the loser to
-   *      complete. 2. If the winner completes with [[Outcome.Errored]], the race raises the
-   *      error. The loser is canceled. 3. If the winner completes with [[Outcome.Canceled]],
-   *      the loser and the race are canceled as well. 4. If the loser completes with
-   *      [[Outcome.Succeeded]], the race returns the successful value of both fibers. 5. If the
-   *      loser completes with [[Outcome.Errored]], the race returns the error. 6. If the loser
-   *      completes with [[Outcome.Canceled]], the race is canceled. 7. If the race is canceled
-   *      before one or both participants complete, then whichever ones are incomplete are
-   *      canceled. 8. If the race is masked and is canceled because one or both participants
-   *      canceled, the fiber will block indefinitely.
+   *      complete.
+   *   2. If the winner completes with [[Outcome.Errored]], the race raises the error. The loser
+   *      is canceled.
+   *   3. If the winner completes with [[Outcome.Canceled]], the loser and the race are canceled
+   *      as well.
+   *   4. If the loser completes with [[Outcome.Succeeded]], the race returns the successful
+   *      value of both fibers.
+   *   5. If the loser completes with [[Outcome.Errored]], the race returns the error.
+   *   6. If the loser completes with [[Outcome.Canceled]], the race is canceled.
+   *   7. If the race is canceled before one or both participants complete, then whichever ones
+   *      are incomplete are canceled.
+   *   8. If the race is masked and is canceled because one or both participants canceled, the
+   *      fiber will block indefinitely.
+   *
+   * This method should only be used when losing the value of the losing fiber is acceptable. In
+   * the cases where the losing fiber gets canceled, it may have completed concurrently before
+   * it can be canceled.
    *
    * @param fa
    *   the effect for the first racing fiber

@@ -591,15 +591,14 @@ sealed abstract class IO[+A] private () extends IOPlatform[A] {
     IO.OnCancel(this, fin)
 
   /**
-   * Replace this effect with a value if it is canceled, running `continue` as an uncancelable
-   * cancellation handler. If this IO is uncancelable (e.g. created via [[uncancelable]]) then
-   * `continue` won't be fired.
+   * Replace this effect with another effect if it is canceled, running `continue` as an
+   * uncancelable cancellation handler.
    *
    * This is primarily useful inside an `uncancelable` region where a polled effect needs to be
    * allowed one final attempt to produce a value after cancellation, for example, by cancelling
    * a fiber and joining it to get its result.
    *
-   * A successful continuation does not clear the pending cancelation. The resumed program can
+   * A successful `continue` does not clear the pending cancelation. The resumed effect can
    * use the result while cancelation is masked, but cancelation is observed again when it is
    * unmasked. If the continuation fails, the error is propagated up the stack while cancelation
    * remains masked; after unmasking, pending cancelation can interrupt error recovery.
