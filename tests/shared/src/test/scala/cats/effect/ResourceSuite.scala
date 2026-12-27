@@ -21,6 +21,7 @@ import cats.data.{Kleisli, OptionT}
 import cats.effect.implicits._
 import cats.effect.kernel.testkit.TestContext
 import cats.effect.laws.AsyncTests
+import cats.effect.std.Semaphore
 import cats.effect.testkit.TestControl
 import cats.kernel.laws.discipline.MonoidTests
 import cats.laws.discipline._
@@ -1409,6 +1410,57 @@ class ResourceSuite extends BaseScalaCheckSuite with DisciplineSuite {
       }
 
       assertEqv(r.use_, IO.unit)
+  }
+
+  ticked("untilDefined - releases each intermediate resource before reacquiring") {
+    implicit ticker =>
+      var acquired = 0
+      val iterations = 4
+      val test = for {
+        semaphore <- Semaphore[IO](1)
+        resource = semaphore
+          .permit
+          .evalMap { _ =>
+            IO {
+              acquired += 1
+              if (acquired >= iterations) Some(acquired) else None
+            }
+          }
+          .untilDefined
+        value <- resource.use { i =>
+          semaphore.available.map { available =>
+            assertEquals(available, 0L)
+            i
+          }
+        }
+        available <- semaphore.available
+      } yield (value, available)
+
+      assertCompleteAs(test, (iterations, 1L))
+  }
+
+  ticked("untilDefined - stops if a finalizer fails") { implicit ticker =>
+    case object TestException extends RuntimeException
+    val resource = Resource
+      .make(Option.empty[Unit].pure[IO])(_ => IO.raiseError[Unit](TestException))
+      .untilDefined
+
+    assertCompleteAs(resource.use_.attempt, Left(TestException))
+  }
+
+  ticked("untilDefined - cancellation interrupts reacquisition") { implicit ticker =>
+    var released = false
+    val resource = Resource.untilDefined {
+      Resource.makeFull[IO, Option[Unit]](poll =>
+        IO.defer {
+          released match {
+            case false => IO.pure(None)
+            case true => poll(IO.never)
+          }
+        })(_ => IO { released = true })
+    }
+
+    assertCompleteAs(resource.use_.timeout(1.second).attempt.map(_.isLeft), true)
   }
 
   {

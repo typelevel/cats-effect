@@ -885,6 +885,25 @@ object Resource extends ResourceFOInstances0 with ResourceHOInstances0 with Reso
     Resource.eval(fr).flatMap(x => x)
 
   /**
+   * Repeatedly try to acquire a resource until it contains `Some` `A`. Each intermediate
+   * resource that contains `None` will be released before the next attempt is made.
+   *
+   * Unlike `untilDefinedM`, this method will not accumulate finalizers.
+   */
+  def untilDefined[F[_], A](resource: Resource[F, Option[A]])(
+      implicit F: MonadCancelThrow[F]): Resource[F, A] =
+    Resource.applyFull { poll =>
+      F.untilDefinedM {
+        poll(resource.allocatedCase).flatMap {
+          case (None, release) =>
+            release(ExitCase.Succeeded).as(Option.empty[(A, ExitCase => F[Unit])])
+          case (Some(value), release) =>
+            F.pure[Option[(A, ExitCase => F[Unit])]](Some((value, release)))
+        }
+      }
+    }
+
+  /**
    * Creates a resource from an acquiring effect and a release function.
    *
    * @tparam F
