@@ -19,13 +19,14 @@ package tracing
 
 import Platform.static
 
-private[effect] final class RingBuffer private (logSize: Int) {
+private[effect] final class RingBuffer private[tracing] (
+    logSize: Int,
+    private[this] var index: Int) {
 
   private[this] val length = 1 << logSize
   private[this] val mask = length - 1
 
   private[this] var buffer: Array[TracingEvent] = new Array(length)
-  private[this] var index: Int = 0
 
   def push(te: TracingEvent): Unit = {
     val idx = index & mask
@@ -44,11 +45,10 @@ private[effect] final class RingBuffer private (logSize: Int) {
     if (buf ne null) {
       val msk = mask
       val idx = index
-      val start = math.max(idx - length, 0)
-      val end = idx
-      var i = start
-      while (i < end) {
-        result ::= buf(i & msk)
+      var i = idx - length
+      while (i != idx) {
+        val te = buf(i & msk)
+        if (te ne null) result ::= te
         i += 1
       }
     }
@@ -63,5 +63,5 @@ private[effect] final class RingBuffer private (logSize: Int) {
 
 private[effect] object RingBuffer {
   @static def empty(logSize: Int): RingBuffer =
-    new RingBuffer(logSize)
+    new RingBuffer(logSize, 0)
 }
