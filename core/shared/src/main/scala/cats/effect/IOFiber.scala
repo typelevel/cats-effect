@@ -763,8 +763,6 @@ private final class IOFiber[A](
           objectState.push(fin)
           conts = ByteStack.push(conts, OnCancelK)
 
-          
-
           /*
            * Confirm the state is initial before updating `pending`. If it
            * is not, it must be 'result'.

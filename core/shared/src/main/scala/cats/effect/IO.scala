@@ -598,8 +598,8 @@ sealed abstract class IO[+A] private () extends IOPlatform[A] {
    * allowed one final attempt to produce a value after cancellation, for example, by cancelling
    * a fiber and joining it to get its result.
    *
-   * A successful `continue` does not clear the pending cancelation. The resumed effect can
-   * use the result while cancelation is masked, but cancelation is observed again when it is
+   * A successful `continue` does not clear the pending cancelation. The resumed effect can use
+   * the result while cancelation is masked, but cancelation is observed again when it is
    * unmasked. If the continuation fails, the error is propagated up the stack while cancelation
    * remains masked; after unmasking, pending cancelation can interrupt error recovery.
    */
