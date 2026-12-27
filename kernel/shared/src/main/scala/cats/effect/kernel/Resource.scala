@@ -134,6 +134,15 @@ import scala.concurrent.duration.{Duration, FiniteDuration}
  * `Monoid`, so make sure to explore those instances as well as the other methods not covered
  * here.
  *
+ * ===Stack and Memory Safety===
+ *
+ * The `Resource` monad implementation is stack-safe. However, monadic recursion (ie. `tailRecM`
+ * or recursive `flatMap` chains) accumulates finalizers for each step, consuming memory until
+ * the entire composed resource is freed. Use [[Resource$.untilDefined]] or `NonEmptyHotSwap`
+ * when you need to repeatedly use and release resources.
+ *
+ * ===Encoding===
+ *
  * `Resource` is encoded as a data structure, an ADT, described by the following node types:
  *
  *   - [[Resource.Allocate Allocate]]
