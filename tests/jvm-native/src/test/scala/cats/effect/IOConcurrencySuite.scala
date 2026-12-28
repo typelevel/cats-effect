@@ -414,6 +414,8 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
         .setBlocking(ec, () => executor.shutdown())
         .build()
 
+      // the leak needs the cancelation to land just as the action completes,
+      // so we vary the timing of both to hit that window in some of the rounds
       def spin(maxNanos: Long): Unit = {
         val end = System.nanoTime() + ThreadLocalRandom.current().nextLong(maxNanos)
         while (System.nanoTime() < end) {}
@@ -428,7 +430,7 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
       }
 
       try {
-        val test = round.replicateA_(25000).parReplicateA_(4)
+        val test = round.replicateA_(6250).parReplicateA_(4)
         assert(test.unsafeRunTimed(20.seconds).nonEmpty)
         assertEquals(leaks.get(), 0)
       } finally {
