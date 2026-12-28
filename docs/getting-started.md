@@ -8,7 +8,7 @@ title: Getting Started
 You can try out Cats Effect directly in the Scala 3 REPL. Start a session, and add the dependency:
 
 ```scala
-:dep org.typelevel::cats-effect:3.7.1
+:dep org.typelevel::cats-effect:3.7.2
 ```
 
 Then paste in the following script:
@@ -50,7 +50,7 @@ $ sbt new typelevel/ce3.g8
 To add Cats Effect to an existing SBT project, add the following to your **build.sbt**:
 
 ```scala
-libraryDependencies += "org.typelevel" %% "cats-effect" % "3.7.1"
+libraryDependencies += "org.typelevel" %% "cats-effect" % "3.7.2"
 ```
 
 It is recommended to enable warnings for non-unit statements (see [FAQ](./faq.md#what-do-non-unit-statement-warnings-mean)):
