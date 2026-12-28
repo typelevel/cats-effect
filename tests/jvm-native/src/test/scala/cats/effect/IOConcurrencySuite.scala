@@ -391,19 +391,46 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
       }
     }
 
-    testUnit("survive an interrupt flag leaked by a blocking action") {
-      val (pool, _, shutdown) = IORuntime.createWorkStealingComputeThreadPool(threads = 4)
+    testUnit("interruptible does not leak interrupts into a custom thread pool") {
+      val executor = Executors.newCachedThreadPool()
+      val leaks = new AtomicInteger(0)
 
-      implicit val runtime: IORuntime = IORuntime.builder().setCompute(pool, shutdown).build()
+      val ec = new ExecutionContext {
+        def execute(r: Runnable): Unit =
+          executor.execute { () =>
+            r.run()
+            if (Thread.interrupted()) {
+              leaks.incrementAndGet()
+              ()
+            }
+          }
+
+        def reportFailure(t: Throwable): Unit = t.printStackTrace()
+      }
+
+      implicit val runtime: IORuntime = IORuntime
+        .builder()
+        .setCompute(ec, () => ())
+        .setBlocking(ec, () => executor.shutdown())
+        .build()
+
+      def spin(maxNanos: Long): Unit = {
+        val end = System.nanoTime() + ThreadLocalRandom.current().nextLong(maxNanos)
+        while (System.nanoTime() < end) {}
+      }
+
+      val round = IO(new CountDownLatch(1)).flatMap { started =>
+        IO.interruptible {
+          started.countDown()
+          spin(5000)
+        }.start
+          .flatMap(f => IO.blocking { started.await(); spin(8000) } *> f.cancel)
+      }
 
       try {
-        val load = (IO.sleep(1.milli) *> IO.blocking(Thread.sleep(1))).replicateA_(500)
-        val leak =
-          (IO.sleep(1.milli) *> IO.blocking(Thread.currentThread().interrupt()))
-            .replicateA_(500)
-
-        val test = load.attempt.parReplicateA_(32).both(leak.attempt)
+        val test = round.replicateA_(25000).parReplicateA_(4)
         assert(test.unsafeRunTimed(20.seconds).nonEmpty)
+        assertEquals(leaks.get(), 0)
       } finally {
         runtime.shutdown()
       }

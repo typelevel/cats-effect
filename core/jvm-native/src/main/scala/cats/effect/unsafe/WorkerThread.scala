@@ -787,12 +787,6 @@ private[effect] final class WorkerThread[P <: AnyRef](
         metrics = null
         transferState = null
 
-        Thread.interrupted()
-        if (done.get()) {
-          pool.blockedWorkerThreadCounter.decrementAndGet()
-          return
-        }
-
         try {
           // Try to transfer this thread via the cached threads data structure, to be picked up
           // by another thread in the future.
