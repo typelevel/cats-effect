@@ -21,7 +21,7 @@ import cats.effect.kernel.Deferred
 import cats.effect.testkit.TestControl
 import cats.syntax.all._
 
-import scala.concurrent.{ExecutionContext, Promise}
+import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.concurrent.duration._
 
 import java.util.concurrent.atomic.AtomicInteger
@@ -36,6 +36,8 @@ class DispatcherSuite extends BaseSuite with DetectPlatform {
     sequential("sequential dispatcher (cancelable = false) - await = true", D, false)
 
     awaitTermination("sequential dispatcher (cancelable = false) - await = true", D)
+
+    answersEverySubmission("sequential dispatcher (cancelable = false) - await = true", D)
 
     real("sequential dispatcher (cancelable = false) - await = true - not hang") {
       D.use(dispatcher => IO(dispatcher.unsafeRunAndForget(IO.unit)))
@@ -242,6 +244,8 @@ class DispatcherSuite extends BaseSuite with DetectPlatform {
     val D = Dispatcher.parallel[IO](await = true)
     parallel("parallel dispatcher - await = true", D)
     awaitTermination("parallel dispatcher - await = true", D)
+
+    answersEverySubmission("parallel dispatcher - await = true", D)
   }
 
   {
@@ -515,11 +519,15 @@ class DispatcherSuite extends BaseSuite with DetectPlatform {
                 .guarantee(latch2.complete(()).void)
 
               _ <- release &> challenge
-            } yield fail("fail")
+            } yield ()
         }
       }
 
-      test.attempt.flatMap(r => IO(assert(r.isLeft))).parReplicateA_(50)
+      test
+        .attempt
+        .flatMap(r =>
+          IO(assert(r.left.exists(_.isInstanceOf[IllegalStateException]), r.toString)))
+        .parReplicateA_(50)
     }
 
     ticked(s"$name - cancel inner awaits when canceled") { implicit ticker =>
@@ -607,6 +615,43 @@ class DispatcherSuite extends BaseSuite with DetectPlatform {
 
         tsk.replicateA_(if (isJVM) 10000 else 1)
       }
+    }
+  }
+
+  private def answersEverySubmission(name: String, dispatcher: Resource[IO, Dispatcher[IO]]) = {
+    // every submission has to be answered: it is either rejected or its future completes
+    def answered[A](submit: IO[Future[A]]): IO[Unit] =
+      submit.attempt flatMap {
+        case Right(fut) =>
+          IO.fromFutureCancelable(IO.pure((fut, IO.unit))).void.timeout(5.seconds)
+        case Left(_: IllegalStateException) => IO.unit
+        case Left(t) => IO.raiseError(t)
+      }
+
+    real(s"$name - complete or reject tasks submitted during shutdown") {
+      val test = dispatcher.allocated flatMap {
+        case (runner, release) =>
+          release &> answered(IO(runner.unsafeToFuture(IO.unit))).parReplicateA_(4)
+      }
+
+      test.parReplicateA_(if (isJVM) 2000 else 10)
+    }
+
+    real(s"$name - complete or reject cancelations submitted during shutdown") {
+      val test = dispatcher.allocated flatMap {
+        case (runner, release) =>
+          for {
+            started <- IO.deferred[Unit]
+            cancel <- IO {
+              val task = started.complete(()) *> IO.sleep(1.milli)
+              runner.unsafeToFutureCancelable(task)._2
+            }
+            _ <- started.get
+            _ <- release &> answered(IO(cancel())).parReplicateA_(4)
+          } yield ()
+      }
+
+      test.parReplicateA_(if (isJVM) 2000 else 10)
     }
   }
 
