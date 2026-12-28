@@ -19,20 +19,19 @@ package tracing
 
 class RingBufferSuite extends BaseSuite {
 
-  private def checkLastEvents(buffer: RingBuffer, before: List[TracingEvent]): Unit = {
-    val events = List.fill(10)(new TracingEvent.StackTrace)
-    events.indices.foreach { i =>
-      buffer.push(events(i))
-      val expected = (before ++ events.take(i + 1)).takeRight(4).reverse
-      val actual = buffer.toList()
-      assertEquals(actual.length, expected.length)
-      assert(actual.zip(expected).forall { case (a, e) => a eq e })
-    }
+  test("start empty") {
+    assertEquals(RingBuffer.empty(2).toList(), Nil)
   }
 
   test("return the last events in reverse order") {
-    val buffer = RingBuffer.empty(2)
-    assertEquals(buffer.toList(), Nil)
-    checkLastEvents(buffer, Nil)
+    val logSize = 2
+    val size = 1 << logSize
+    val buffer = RingBuffer.empty(logSize)
+    val events = List.fill(size * 2 + 2)(new TracingEvent.StackTrace)
+
+    1.to(events.length).foreach { n =>
+      buffer.push(events(n - 1))
+      assertEquals(buffer.toList(), events.take(n).takeRight(size).reverse)
+    }
   }
 }
