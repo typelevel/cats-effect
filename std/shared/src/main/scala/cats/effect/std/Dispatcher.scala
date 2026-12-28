@@ -39,7 +39,7 @@ import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.util.Failure
 
 import java.util.concurrent.ThreadLocalRandom
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
 /**
  * A fiber-based supervisor utility for evaluating effects across an impure boundary. This is
@@ -256,13 +256,9 @@ object Dispatcher {
     val supervisorF = Supervisor[F](await = await, checkRestart = always)
 
     (cancelationsF, supervisorF) flatMapN { (cancelations, supervisor) =>
-      // we only need this flag to raise the IllegalStateException after closure (Supervisor can't do it for us)
-
-      val termination = Resource.eval(Sync[F].delay(new AtomicBoolean(false)))
-
       val awaitTermination = Resource.make(Concurrent[F].deferred[Unit])(_.complete(()).void)
 
-      (awaitTermination, termination) flatMapN { (terminationLatch, doneR) =>
+      awaitTermination flatMap { terminationLatch =>
         val executorF =
           if (parallel)
             Executor.parallel[F](await)
@@ -287,9 +283,7 @@ object Dispatcher {
                 supervisor.supervise(workers(i).run)
               }
 
-              // reject first, poison second: nothing accepted may end up behind the pill
-              val shutdown = Sync[F].delay(doneR.set(true)) *>
-                workers.toList.traverse_(_.poison) *>
+              val shutdown = workers.toList.traverse_(_.close) *>
                 workers.toList.traverse_(_.drained.get).whenA(parallel)
 
               val launched = Resource.make(launchAll)(_ => shutdown)
@@ -300,10 +294,6 @@ object Dispatcher {
                       fe: F[E],
                       result: Promise[E],
                       finalizer: Boolean): () => Future[Unit] = {
-                    if (doneR.get()) {
-                      throw new IllegalStateException("Dispatcher already closed")
-                    }
-
                     val stateR = new AtomicReference[RegState[F]] // empty for now, see below
 
                     // forward atomicity guarantees onto promise completion
@@ -330,8 +320,7 @@ object Dispatcher {
                         .void
                     }
 
-                    val unstarted = RegState.Unstarted(promisory)
-                    stateR.set(unstarted)
+                    stateR.set(RegState.Unstarted(promisory))
 
                     val worker =
                       if (parallel)
@@ -339,22 +328,15 @@ object Dispatcher {
                       else
                         workers(0)
 
-                    val reg =
-                      if (finalizer) Registration.Finalizer(stateR)
-                      else new Registration.Primary(stateR)
-                    worker.queue.unsafeOffer(reg)
-
-                    // the workers are poisoned after doneR is set, so if it is still unset here, we are
-                    // ahead of the pill; otherwise take the registration back, unless a worker has it
-                    if (doneR.get() && stateR
-                        .compareAndSet(unstarted, RegState.CancelRequested(Promise[Unit]()))) {
-                      throw new IllegalStateException("Dispatcher already closed")
-                    }
-
                     if (finalizer) {
+                      worker.offer(Registration.Finalizer(promisory))
+
                       // cannot cancel a cancel
                       () => Future.failed(new UnsupportedOperationException)
                     } else {
+                      val reg = new Registration.Primary(stateR)
+                      worker.offer(reg)
+
                       @tailrec
                       def cancel(): Future[Unit] = {
                         stateR.get() match {
@@ -413,14 +395,13 @@ object Dispatcher {
   private object Registration {
     final class Primary[F[_]](val stateR: AtomicReference[RegState[F]]) extends Registration[F]
 
-    final case class Finalizer[F[_]](stateR: AtomicReference[RegState[F]])
-        extends Registration[F]
+    final case class Finalizer[F[_]](action: F[Unit]) extends Registration[F]
 
     final case class PoisonPill[F[_]]() extends Registration[F]
   }
 
   private final class Worker[F[_]: Async](
-      val queue: UnsafeAsyncQueue[F, Registration[F]],
+      queue: UnsafeAsyncQueue[F, Registration[F]],
       supervisor: Supervisor[F],
       executor: Executor[F],
       terminationLatch: Deferred[F, Unit],
@@ -428,24 +409,34 @@ object Dispatcher {
 
     private[this] val doneR = new AtomicBoolean(false)
 
-    val poison: F[Unit] = Sync[F].delay(queue.unsafeOffer(Registration.PoisonPill()))
+    // the number of threads inside of offer, plus Int.MinValue once we are closed
+    private[this] val offering = new AtomicInteger(0)
 
-    // The submitter can only withdraw the original Unstarted instance. Replacing it with a fresh
-    // one claims the registration without changing how cancelation works before the task starts.
-    private[this] def claim(stateR: AtomicReference[RegState[F]]): RegState[F] =
-      stateR.get() match {
-        case u @ RegState.Unstarted(action) =>
-          val claimed = RegState.Unstarted(action)
-          if (stateR.compareAndSet(u, claimed)) claimed else stateR.get()
-
-        case s => s
+    // the last thread out leaves the pill, so everything we have accepted is ahead of it
+    @tailrec
+    def offer(reg: Registration[F]): Unit = {
+      val n = offering.get()
+      if (n < 0) {
+        throw new IllegalStateException("Dispatcher already closed")
+      } else if (offering.compareAndSet(n, n + 1)) {
+        queue.unsafeOffer(reg)
+        if (offering.decrementAndGet() == Int.MinValue) poison()
+      } else {
+        offer(reg)
       }
+    }
+
+    val close: F[Unit] = Sync[F].delay {
+      if (offering.getAndAdd(Int.MinValue) == 0) poison()
+    }
+
+    private[this] def poison(): Unit = queue.unsafeOffer(Registration.PoisonPill())
 
     def run: F[Unit] = {
       val step = queue.take flatMap {
         case reg: Registration.Primary[F] =>
           Sync[F] defer {
-            claim(reg.stateR) match {
+            reg.stateR.get() match {
               case u @ RegState.Unstarted(action) =>
                 executor(action) { cancelF =>
                   Sync[F] defer {
@@ -488,13 +479,8 @@ object Dispatcher {
             }
           }
 
-        case Registration.Finalizer(stateR) =>
-          Sync[F] defer {
-            claim(stateR) match {
-              case RegState.Unstarted(action) => supervisor.supervise(action).void.voidError
-              case _ => Applicative[F].unit
-            }
-          }
+        case Registration.Finalizer(action) =>
+          supervisor.supervise(action).void.voidError
 
         case Registration.PoisonPill() =>
           Sync[F].delay(doneR.set(true)) *> drained.complete(()).void
