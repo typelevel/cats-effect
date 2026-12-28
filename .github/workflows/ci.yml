@@ -32,7 +32,7 @@ jobs:
           - ubuntu-22.04-arm
           - windows-2022
           - macos-15
-        scala: [3.3.4, 2.12.20, 2.13.18]
+        scala: [3.3.7, 2.12.21, 2.13.18]
         java: [temurin@8, temurin@17, temurin@25, graalvm@25]
         ci: [ciJVM, ciNative, ciJS, ciFirefox, ciChrome]
         exclude:
@@ -286,7 +286,7 @@ jobs:
         run: example/test-native.sh ${{ matrix.scala }}
 
       - name: Test GraalVM Native Image
-        if: (matrix.scala == '2.13.18' || matrix.scala == '3.3.4') && matrix.java == 'graalvm@25' && matrix.os == 'ubuntu-latest'
+        if: (matrix.scala == '2.13.18' || matrix.scala == '3.3.7') && matrix.java == 'graalvm@25' && matrix.os == 'ubuntu-latest'
         shell: bash
         run: sbt '++ ${{ matrix.scala }}' graalVMExample/nativeImage graalVMExample/nativeImageRun
 
