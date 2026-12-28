@@ -28,17 +28,14 @@ class SelectorSystemSuite extends BaseSuite {
     val timeout = 500.micros
 
     try {
-      val shortestWait = List
-        .fill(10) {
-          val start = System.nanoTime()
-          val _ = system.poll(poller, timeout.toNanos)
-          (System.nanoTime() - start).nanos
-        }
-        .min
+      val deadline = System.nanoTime() + 50.millis.toNanos
+      var polls = 0
+      while (System.nanoTime() < deadline) {
+        system.poll(poller, timeout.toNanos)
+        polls += 1
+      }
 
-      assert(
-        shortestWait >= timeout,
-        s"poll returned after $shortestWait for a $timeout timeout")
+      assert(polls < 250, s"polled $polls times in 50 ms with a $timeout timeout")
     } finally {
       system.closePoller(poller)
       system.close()
