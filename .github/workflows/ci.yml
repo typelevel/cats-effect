@@ -36,13 +36,13 @@ jobs:
         java: [temurin@8, temurin@17, temurin@25, graalvm@25]
         ci: [ciJVM, ciNative, ciJS, ciFirefox, ciChrome]
         exclude:
-          - scala: 3.3.4
+          - scala: 3.3.7
             java: temurin@25
-          - scala: 2.12.20
+          - scala: 2.12.21
             java: temurin@17
-          - scala: 2.12.20
+          - scala: 2.12.21
             java: temurin@25
-          - scala: 2.12.20
+          - scala: 2.12.21
             java: graalvm@25
           - os: ubuntu-22.04-arm
             java: temurin@8
@@ -51,27 +51,27 @@ jobs:
           - os: ubuntu-22.04-arm
             java: graalvm@25
           - os: windows-2022
-            scala: 3.3.4
+            scala: 3.3.7
             ci: ciJVM
           - os: macos-15
-            scala: 3.3.4
+            scala: 3.3.7
             ci: ciJVM
           - os: windows-2022
-            scala: 2.12.20
+            scala: 2.12.21
             ci: ciJVM
           - os: macos-15
-            scala: 2.12.20
+            scala: 2.12.21
             ci: ciJVM
           - os: macos-15
             java: temurin@8
           - ci: ciFirefox
-            scala: 3.3.4
+            scala: 3.3.7
           - ci: ciChrome
-            scala: 3.3.4
+            scala: 3.3.7
           - ci: ciFirefox
-            scala: 2.12.20
+            scala: 2.12.21
           - ci: ciChrome
-            scala: 2.12.20
+            scala: 2.12.21
           - ci: ciJS
             java: temurin@17
           - ci: ciJS
@@ -140,12 +140,12 @@ jobs:
             os: macos-15
           - os: ubuntu-22.04-arm
             ci: ciNative
-            scala: 2.12.20
+            scala: 2.12.21
           - os: windows-2022
             ci: ciNative
           - os: macos-15
             ci: ciNative
-            scala: 2.12.20
+            scala: 2.12.21
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -242,24 +242,31 @@ jobs:
         run: sbt githubWorkflowCheck
 
       - name: Check that scalafix has been run on JVM
-        if: matrix.ci == 'ciJVM' && matrix.scala != '3.3.4' && matrix.java == 'temurin@8' && matrix.os == 'ubuntu-latest'
+        if: matrix.ci == 'ciJVM' && matrix.scala != '3.3.7' && matrix.java == 'temurin@8' && matrix.os == 'ubuntu-latest'
         shell: bash
         run: sbt '++ ${{ matrix.scala }}' 'rootJVM/scalafixAll --check'
 
       - name: Check that scalafix has been run on JS
-        if: matrix.ci == 'ciJS' && matrix.scala != '3.3.4' && matrix.java == 'temurin@8' && matrix.os == 'ubuntu-latest'
+        if: matrix.ci == 'ciJS' && matrix.scala != '3.3.7' && matrix.java == 'temurin@8' && matrix.os == 'ubuntu-latest'
         shell: bash
         run: sbt '++ ${{ matrix.scala }}' 'rootJS/scalafixAll --check'
 
       - name: Check that scalafix has been run on Native
-        if: matrix.ci == 'ciNative' && matrix.scala != '3.3.4' && matrix.java == 'temurin@8' && matrix.os == 'ubuntu-latest'
+        if: matrix.ci == 'ciNative' && matrix.scala != '3.3.7' && matrix.java == 'temurin@8' && matrix.os == 'ubuntu-latest'
         shell: bash
         run: sbt '++ ${{ matrix.scala }}' 'rootNative/scalafixAll --check'
 
-      - shell: bash
+      - if: matrix.ci == 'ciNative' && matrix.os == 'ubuntu-22.04-arm'
+        env:
+          LLVM_BIN: /usr/lib/llvm-15/bin
+        shell: bash
         run: sbt '++ ${{ matrix.scala }}' '${{ matrix.ci }}'
 
-      - if: (matrix.scala == '2.13.18' || matrix.scala == '3.3.4') && matrix.ci == 'ciJVM' && matrix.java == 'temurin@17'
+      - if: matrix.ci != 'ciNative' || matrix.os != 'ubuntu-22.04-arm'
+        shell: bash
+        run: sbt '++ ${{ matrix.scala }}' '${{ matrix.ci }}'
+
+      - if: (matrix.scala == '2.13.18' || matrix.scala == '3.3.7') && matrix.ci == 'ciJVM' && matrix.java == 'temurin@17'
         shell: bash
         run: sbt '++ ${{ matrix.scala }}' docs/mdoc
 
@@ -381,62 +388,62 @@ jobs:
         if: matrix.java == 'graalvm@25' && steps.setup-java-graalvm-25.outputs.cache-hit == 'false'
         run: sbt +update
 
-      - name: Download target directories (3.3.4, ciJVM)
+      - name: Download target directories (3.3.7, ciJVM)
         uses: actions/download-artifact@v6
         with:
-          name: target-${{ matrix.os }}-${{ matrix.java }}-3.3.4-ciJVM
+          name: target-${{ matrix.os }}-${{ matrix.java }}-3.3.7-ciJVM
 
-      - name: Inflate target directories (3.3.4, ciJVM)
+      - name: Inflate target directories (3.3.7, ciJVM)
         run: |
           tar xf targets.tar
           rm targets.tar
 
-      - name: Download target directories (3.3.4, ciNative)
+      - name: Download target directories (3.3.7, ciNative)
         uses: actions/download-artifact@v6
         with:
-          name: target-${{ matrix.os }}-${{ matrix.java }}-3.3.4-ciNative
+          name: target-${{ matrix.os }}-${{ matrix.java }}-3.3.7-ciNative
 
-      - name: Inflate target directories (3.3.4, ciNative)
+      - name: Inflate target directories (3.3.7, ciNative)
         run: |
           tar xf targets.tar
           rm targets.tar
 
-      - name: Download target directories (3.3.4, ciJS)
+      - name: Download target directories (3.3.7, ciJS)
         uses: actions/download-artifact@v6
         with:
-          name: target-${{ matrix.os }}-${{ matrix.java }}-3.3.4-ciJS
+          name: target-${{ matrix.os }}-${{ matrix.java }}-3.3.7-ciJS
 
-      - name: Inflate target directories (3.3.4, ciJS)
+      - name: Inflate target directories (3.3.7, ciJS)
         run: |
           tar xf targets.tar
           rm targets.tar
 
-      - name: Download target directories (2.12.20, ciJVM)
+      - name: Download target directories (2.12.21, ciJVM)
         uses: actions/download-artifact@v6
         with:
-          name: target-${{ matrix.os }}-${{ matrix.java }}-2.12.20-ciJVM
+          name: target-${{ matrix.os }}-${{ matrix.java }}-2.12.21-ciJVM
 
-      - name: Inflate target directories (2.12.20, ciJVM)
+      - name: Inflate target directories (2.12.21, ciJVM)
         run: |
           tar xf targets.tar
           rm targets.tar
 
-      - name: Download target directories (2.12.20, ciNative)
+      - name: Download target directories (2.12.21, ciNative)
         uses: actions/download-artifact@v6
         with:
-          name: target-${{ matrix.os }}-${{ matrix.java }}-2.12.20-ciNative
+          name: target-${{ matrix.os }}-${{ matrix.java }}-2.12.21-ciNative
 
-      - name: Inflate target directories (2.12.20, ciNative)
+      - name: Inflate target directories (2.12.21, ciNative)
         run: |
           tar xf targets.tar
           rm targets.tar
 
-      - name: Download target directories (2.12.20, ciJS)
+      - name: Download target directories (2.12.21, ciJS)
         uses: actions/download-artifact@v6
         with:
-          name: target-${{ matrix.os }}-${{ matrix.java }}-2.12.20-ciJS
+          name: target-${{ matrix.os }}-${{ matrix.java }}-2.12.21-ciJS
 
-      - name: Inflate target directories (2.12.20, ciJS)
+      - name: Inflate target directories (2.12.21, ciJS)
         run: |
           tar xf targets.tar
           rm targets.tar
