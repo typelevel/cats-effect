@@ -20,28 +20,60 @@ import cats.effect.BaseSuite
 
 import scala.concurrent.duration._
 
+import java.net.ProtocolFamily
+import java.nio.channels._
+import java.nio.channels.spi.{AbstractSelectableChannel, AbstractSelector, SelectorProvider}
+import java.util.Collections
+
 class SelectorSystemSuite extends BaseSuite {
 
   testUnit("block for a positive sub-millisecond timeout") {
-    val system = SelectorSystem()
+    val provider = new RecordingProvider
+    val system = SelectorSystem(provider)
     val poller = system.makePoller()
-    val timeout = 500.micros
+
+    def callFor(nanos: Long): String = {
+      system.poll(poller, nanos)
+      provider.lastCall
+    }
 
     try {
-      val shortestWait = List
-        .fill(10) {
-          val start = System.nanoTime()
-          val _ = system.poll(poller, timeout.toNanos)
-          (System.nanoTime() - start).nanos
-        }
-        .min
-
-      assert(
-        shortestWait >= timeout,
-        s"poll returned after $shortestWait for a $timeout timeout")
+      assertEquals(callFor(500.micros.toNanos), "select(1)")
+      assertEquals(callFor(1.milli.toNanos), "select(1)")
+      assertEquals(callFor(1.milli.toNanos + 1), "select(2)")
+      assertEquals(callFor(0), "selectNow()")
+      assertEquals(callFor(-1), "select()")
     } finally {
       system.closePoller(poller)
       system.close()
     }
+  }
+
+  private final class RecordingProvider extends SelectorProvider {
+    var lastCall: String = ""
+
+    def openSelector(): AbstractSelector = new AbstractSelector(this) {
+      private def record(call: String): Int = {
+        lastCall = call
+        0
+      }
+
+      def selectNow(): Int = record("selectNow()")
+      def select(timeout: Long): Int = record(s"select($timeout)")
+      def select(): Int = record("select()")
+
+      def keys() = Collections.emptySet[SelectionKey]()
+      def selectedKeys() = Collections.emptySet[SelectionKey]()
+      def wakeup(): Selector = this
+      protected def implCloseSelector(): Unit = ()
+      protected def register(ch: AbstractSelectableChannel, ops: Int, att: AnyRef) =
+        throw new UnsupportedOperationException
+    }
+
+    def openDatagramChannel() = throw new UnsupportedOperationException
+    def openDatagramChannel(family: ProtocolFamily) = throw new UnsupportedOperationException
+    def openPipe() = throw new UnsupportedOperationException
+    def openServerSocketChannel() = throw new UnsupportedOperationException
+    def openSocketChannel() = throw new UnsupportedOperationException
   }
 }
