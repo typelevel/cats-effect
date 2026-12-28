@@ -430,7 +430,8 @@ object Dispatcher {
 
     val poison: F[Unit] = Sync[F].delay(queue.unsafeOffer(Registration.PoisonPill()))
 
-    // once a registration is claimed, the submitting side can no longer take it back
+    // The submitter can only withdraw the original Unstarted instance. Replacing it with a fresh
+    // one claims the registration without changing how cancelation works before the task starts.
     private[this] def claim(stateR: AtomicReference[RegState[F]]): RegState[F] =
       stateR.get() match {
         case u @ RegState.Unstarted(action) =>

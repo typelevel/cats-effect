@@ -19,8 +19,10 @@ package std
 
 import cats.effect.kernel.Deferred
 import cats.effect.testkit.TestControl
+import cats.effect.unsafe.{IORuntime, IORuntimeConfig}
 import cats.syntax.all._
 
+import scala.collection.mutable
 import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.concurrent.duration._
 
@@ -38,6 +40,8 @@ class DispatcherSuite extends BaseSuite with DetectPlatform {
     awaitTermination("sequential dispatcher (cancelable = false) - await = true", D)
 
     answersEverySubmission("sequential dispatcher (cancelable = false) - await = true", D)
+
+    runsOnlyAccepted("sequential dispatcher (cancelable = false) - await = true", D)
 
     real("sequential dispatcher (cancelable = false) - await = true - not hang") {
       D.use(dispatcher => IO(dispatcher.unsafeRunAndForget(IO.unit)))
@@ -246,6 +250,8 @@ class DispatcherSuite extends BaseSuite with DetectPlatform {
     awaitTermination("parallel dispatcher - await = true", D)
 
     answersEverySubmission("parallel dispatcher - await = true", D)
+
+    runsOnlyAccepted("parallel dispatcher - await = true", D)
   }
 
   {
@@ -652,6 +658,58 @@ class DispatcherSuite extends BaseSuite with DetectPlatform {
       }
 
       test.parReplicateA_(if (isJVM) 2000 else 10)
+    }
+  }
+
+  private def runsOnlyAccepted(name: String, dispatcher: Resource[IO, Dispatcher[IO]]) = {
+    // We run the fibers by hand, a couple of operations at a time. This stops the worker and the
+    // release at every point while the task is still being submitted.
+    test(s"$name - run a task submitted during shutdown if and only if it is accepted") {
+      val fibers = new mutable.Queue[Runnable]
+      var duringOffer = 0
+
+      def step(n: Int): Unit =
+        0.until(n).foreach(_ => if (fibers.nonEmpty) fibers.dequeue().run())
+
+      val ec = new ExecutionContext {
+        def reportFailure(t: Throwable): Unit = throw t
+        def execute(fiber: Runnable): Unit = {
+          fibers.enqueue(fiber)
+          val n = duringOffer
+          duringOffer = 0
+          step(n)
+        }
+      }
+
+      implicit val runtime: IORuntime =
+        IORuntime(ec, ec, scheduler(Ticker()), () => (), IORuntimeConfig(1, 2))
+
+      for {
+        before <- 0 to 10
+        during <- 0 to 40
+      } {
+        val opening = dispatcher.allocated.unsafeToFuture()
+        step(10000)
+        val (runner, release) = opening.value.get.get
+
+        val closing = release.unsafeToFuture()
+        step(before)
+
+        var ran = false
+        duringOffer = during
+        val accepted =
+          try {
+            runner.unsafeRunAndForget(IO { ran = true })
+            true
+          } catch { case _: IllegalStateException => false }
+        duringOffer = 0
+        step(10000)
+
+        assert(closing.isCompleted)
+        assertEquals(ran, accepted, s"before = $before, during = $during")
+      }
+
+      runtime.shutdown()
     }
   }
 

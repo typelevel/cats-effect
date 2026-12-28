@@ -1155,8 +1155,14 @@ lazy val std = crossProject(JSPlatform, JVMPlatform, NativePlatform)
         ProblemFilters.exclude[DirectMissingMethodProblem](
           "cats.effect.std.Dispatcher#Registration#Primary.*"),
         // #4753, private classes
-        ProblemFilters.exclude[Problem]("cats.effect.std.Dispatcher#Registration#Finalizer.*"),
-        ProblemFilters.exclude[Problem]("cats.effect.std.Dispatcher#Worker.*"),
+        ProblemFilters.exclude[DirectMissingMethodProblem](
+          "cats.effect.std.Dispatcher#Registration#Finalizer.*"),
+        ProblemFilters.exclude[IncompatibleMethTypeProblem](
+          "cats.effect.std.Dispatcher#Registration#Finalizer.*"),
+        ProblemFilters.exclude[IncompatibleResultTypeProblem](
+          "cats.effect.std.Dispatcher#Registration#Finalizer.*"),
+        ProblemFilters.exclude[DirectMissingMethodProblem](
+          "cats.effect.std.Dispatcher#Worker.*"),
         // #4500, private class:
         ProblemFilters.exclude[ReversedMissingMethodProblem](
           "cats.effect.std.Supervisor#State.numberOfFibers"),
