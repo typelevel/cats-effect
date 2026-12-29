@@ -19,8 +19,7 @@ package cats.effect
 class ThunkSuite extends BaseSuite {
 
   testUnit("return the same function") {
-    var i = 0
-    val f = () => { i = i + 1 }
+    val f = () => { println("hello") }
     assertEquals(IO.delay(f()).asInstanceOf[IO.Delay[Unit]].thunk, f)
   }
 

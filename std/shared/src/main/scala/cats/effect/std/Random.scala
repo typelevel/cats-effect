@@ -172,7 +172,7 @@ trait Random[F[_]] { self =>
 
     requireNonEmpty *> nextIntBounded(xs.size).map { i =>
       xs match {
-        case seq: scala.collection.Seq[A] => seq(i)
+        case seq: scala.collection.Seq[A @unchecked] => seq(i)
         case _ =>
           // we don't have an apply method, so iterate through
           // the collection's iterator until we reach the chosen index
