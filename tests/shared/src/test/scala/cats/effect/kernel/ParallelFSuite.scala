@@ -19,7 +19,7 @@ package kernel
 
 import cats.effect.kernel.instances.all._
 import cats.effect.kernel.testkit.PureConcGenerators._
-import cats.effect.kernel.testkit.pure.{orderForPureConc => _, _}
+import cats.effect.kernel.testkit.pure.{allocateForPureConc, run, PureConc}
 import cats.kernel.Eq
 import cats.laws.discipline.{AlignTests, CommutativeApplicativeTests, ParallelTests}
 import cats.laws.discipline.arbitrary.catsLawsCogenForIor

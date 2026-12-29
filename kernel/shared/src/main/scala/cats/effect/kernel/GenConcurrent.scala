@@ -163,9 +163,11 @@ trait GenConcurrent[F[_], E] extends GenSpawn[F, E] {
             }
           }
 
+          def joinAll =
+            supervision.get.flatMap(_.toList.traverse_ { case (fiber, _) => fiber.join.void })
+
           def cancelAllAndJoin =
-            preempt.complete(None).ifM(cancelAll(None), F.unit) *>
-              supervision.get.flatMap(_.toList.traverse_ { case (fiber, _) => fiber.join.void })
+            preempt.complete(None).ifM(cancelAll(None), F.unit) *> joinAll
 
           MiniSemaphore[F](n) flatMap { sem =>
             val results = ta traverse { a =>
@@ -183,34 +185,32 @@ trait GenConcurrent[F[_], E] extends GenSpawn[F, E] {
                         .guaranteeCase { oc =>
                           val completion = oc match {
                             case Outcome.Succeeded(_) =>
-                              preempt.tryGet flatMap {
-                                case Some(Some(e)) =>
-                                  result.complete(Outcome.Errored(e))
+                              preempt
+                                .tryGet
+                                .flatMap {
+                                  case Some(Some(e)) =>
+                                    result.complete(Outcome.Errored(e))
 
-                                case Some(None) =>
-                                  result.complete(Outcome.Canceled())
+                                  case Some(None) =>
+                                    result.complete(Outcome.Canceled())
 
-                                case None =>
-                                  result.complete(oc)
-                              }
+                                  case None =>
+                                    result.complete(oc)
+                                }
+                                .void
+
+                            // In both Errored and Canceled cases, cancelAll will skip this fiber,
+                            // as it already has a result, so we avoid a deadlock.
 
                             case Outcome.Errored(e) =>
                               preempt
                                 .complete(Some(e))
-                                .ifM(
-                                  // we can't fire-and-forget this one because final results don't block on cancelation
-                                  result.complete(oc) <* cancelAll(Some(e)),
-                                  false.pure[F])
+                                .ifM(result.complete(oc) *> cancelAll(Some(e)), F.unit)
 
                             case Outcome.Canceled() =>
                               preempt
                                 .complete(None)
-                                .ifM(
-                                  // we *need* to fire-and-forget this cancelation to avoid deadlock loops when we're already canceling
-                                  // the final `onCancel` on the results sequence joins the supervised fibers
-                                  result.complete(oc) <* cancelAll(None).start,
-                                  false.pure[F]
-                                )
+                                .ifM(result.complete(oc) *> cancelAll(None), F.unit)
                           }
 
                           completion *> sem.release
@@ -242,7 +242,11 @@ trait GenConcurrent[F[_], E] extends GenSpawn[F, E] {
               }
             }
 
-            results.flatMap(_.sequence).onCancel(cancelAllAndJoin)
+            results.flatMap(_.sequence).guaranteeCase {
+              case Outcome.Errored(_) => joinAll
+              case Outcome.Canceled() => cancelAllAndJoin
+              case Outcome.Succeeded(_) => F.unit
+            }
           }
       }
     }

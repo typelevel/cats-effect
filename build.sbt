@@ -112,7 +112,7 @@ ThisBuild / developers := List(
 val PrimaryOS = "ubuntu-latest"
 val ArmOS = "ubuntu-22.04-arm"
 val Windows = "windows-2022"
-val MacOS = "macos-14"
+val MacOS = "macos-15"
 
 val ScalaNativeLLVM = "/usr/lib/llvm-15/bin"
 val ArmNativeCI = s"matrix.ci == '${CI.Native.command}' && matrix.os == '$ArmOS'"
@@ -121,7 +121,7 @@ val ArmNativeEnv = Map("LLVM_BIN" -> ScalaNativeLLVM)
 
 val Scala212 = "2.12.21"
 val Scala213 = "2.13.18"
-val Scala3 = "3.3.7"
+val Scala3 = "3.3.9"
 
 ThisBuild / crossScalaVersions := Seq(Scala3, Scala212, Scala213)
 ThisBuild / githubWorkflowScalaVersions := crossScalaVersions.value
@@ -136,19 +136,13 @@ ThisBuild / tlCiReleaseBranches := Nil
 ThisBuild / githubWorkflowArtifactDownloadExtraKeys += "ci"
 
 val OldGuardJava = JavaSpec.temurin("8")
-val LTSJava = JavaSpec.temurin("11")
-val LatestJava = JavaSpec.temurin("17")
-val LoomJava = JavaSpec.temurin("21")
+val ScalaJava = JavaSpec.temurin("17") // minimum JDK version for Scala 3 / JS / Native support
+val LTSJava = JavaSpec.temurin("25")
 val ScalaJSJava = OldGuardJava
 val ScalaNativeJava = OldGuardJava
-val GraalVM = JavaSpec.graalvm("21")
+val GraalVM = JavaSpec.graalvm("25")
 
-ThisBuild / githubWorkflowJavaVersions := Seq(
-  OldGuardJava,
-  LTSJava,
-  LatestJava,
-  LoomJava,
-  GraalVM)
+ThisBuild / githubWorkflowJavaVersions := Seq(OldGuardJava, ScalaJava, LTSJava, GraalVM)
 ThisBuild / githubWorkflowOSes := Seq(PrimaryOS, ArmOS, Windows, MacOS)
 
 ThisBuild / githubWorkflowBuildPreamble ++= Seq(
@@ -195,7 +189,7 @@ ThisBuild / githubWorkflowBuild := Seq("JVM", "JS", "Native").map { platform =>
   WorkflowStep.Sbt(
     List("docs/mdoc"),
     cond = Some(
-      s"(matrix.scala == '$Scala213' || matrix.scala == '$Scala3') && matrix.ci == 'ciJVM' && matrix.java == '${LatestJava.render}'")
+      s"(matrix.scala == '$Scala213' || matrix.scala == '$Scala3') && matrix.ci == 'ciJVM' && matrix.java == '${ScalaJava.render}'")
   ),
   WorkflowStep.Run(
     List("example/test-jvm.sh ${{ matrix.scala }}"),
@@ -241,11 +235,11 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
   val scalaJavaFilters = for {
     scala <- (ThisBuild / githubWorkflowScalaVersions).value.filterNot(Set(Scala213))
     java <- (ThisBuild / githubWorkflowJavaVersions).value.filterNot(Set(OldGuardJava))
-    if !(scala == Scala3 && (java == LatestJava || java == GraalVM))
+    if !(scala == Scala3 && (java == ScalaJava || java == GraalVM))
   } yield MatrixExclude(Map("scala" -> scala, "java" -> java.render))
 
   val armFilters =
-    (ThisBuild / githubWorkflowJavaVersions).value.filterNot(Set(LatestJava)).map { java =>
+    (ThisBuild / githubWorkflowJavaVersions).value.filterNot(Set(ScalaJava)).map { java =>
       MatrixExclude(Map("os" -> ArmOS, "java" -> java.render))
     }
 
@@ -255,8 +249,7 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
         MatrixExclude(Map("os" -> Windows, "scala" -> scala, "ci" -> CI.JVM.command)),
         MatrixExclude(Map("os" -> MacOS, "scala" -> scala, "ci" -> CI.JVM.command)))
     } ++ Seq(
-      MatrixExclude(Map("os" -> MacOS, "java" -> OldGuardJava.render)),
-      MatrixExclude(Map("os" -> MacOS, "java" -> LTSJava.render))
+      MatrixExclude(Map("os" -> MacOS, "java" -> OldGuardJava.render))
     )
 
   val jsScalaFilters = for {
@@ -284,7 +277,7 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
     val javaFilters = for {
       java <- (ThisBuild / githubWorkflowJavaVersions).value.filterNot(Set(ScalaNativeJava))
       os <- (ThisBuild / githubWorkflowOSes).value
-      if !(Set(ArmOS, MacOS).contains(os) && java == LatestJava)
+      if !(Set(ArmOS, MacOS).contains(os) && java == ScalaJava)
     } yield MatrixExclude(Map("ci" -> ci, "java" -> java.render, "os" -> os))
 
     val osFilters = Seq(
@@ -1027,7 +1020,8 @@ lazy val tests: CrossProject = crossProject(JSPlatform, JVMPlatform, NativePlatf
     Compile / scalaJSUseMainModuleInitializer := true,
     Compile / mainClass := Some("catseffect.examples.JSRunner"),
     // The default configured mapSourceURI is used for trace filtering
-    scalacOptions ~= { _.filterNot(_.startsWith("-P:scalajs:mapSourceURI")) }
+    scalacOptions ~= { _.filterNot(_.startsWith("-P:scalajs:mapSourceURI")) },
+    Test / scalaJSLinkerConfig ~= { _.withOptimizer(false) } // scala-js/scala-js#5331
   )
   .jvmSettings(
     fork := true,
