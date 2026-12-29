@@ -392,6 +392,7 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
     }
 
     testUnit("interruptible does not leak interrupts into a custom thread pool") {
+      val compute = Executors.newFixedThreadPool(4)
       val executor = Executors.newCachedThreadPool()
       val leaks = new AtomicInteger(0)
 
@@ -410,7 +411,7 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
 
       implicit val runtime: IORuntime = IORuntime
         .builder()
-        .setCompute(ec, () => ())
+        .setCompute(ExecutionContext.fromExecutor(compute), () => compute.shutdown())
         .setBlocking(ec, () => executor.shutdown())
         .build()
 
