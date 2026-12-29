@@ -162,7 +162,7 @@ class MaxProxy(atomicCell: AtomicCell[IO, Double], requestService: Service) {
 
 ## Handle multiple callbacks from an unsafe API
 
-Some libraries deliver their results by invoking a callback once per event, on their own threads: message consumers, WebSockets, sensors, GUI toolkits, and so on. The callback is an impure function returning `Unit`, so it cannot run our effectful handling code itself. The standard tool for this situation is a [Dispatcher](std/dispatcher.md), which runs effects on behalf of impure code. Combined with a [Queue](std/queue.md), which buffers the events and decouples their production from their consumption, we can expose such a library as an effectful stream of events.
+Some libraries deliver their results by invoking a callback once per event, on their own threads: message consumers, WebSockets, sensors, GUI toolkits, and so on. The callback is an impure function returning `Unit`, so it cannot run our effectful handling code itself. A [Queue](std/queue.md) created with `Queue.unsafeBounded` bridges the two worlds: impure code adds elements to it directly, with the side-effecting `unsafeTryOffer`, while our own fibers `take` from it as from any other `Queue`.
 
 Say we are integrating with a market data feed which invokes a callback for every tick it receives:
 
@@ -175,32 +175,32 @@ trait TickSource {
 }
 ```
 
-The callback offers each tick to a queue (through a `Dispatcher`), and our own fibers consume the queue, so the handling code stays fully effectful:
+The callback offers each tick to the queue, and our own fibers consume the queue, so the handling code stays fully effectful:
 
 ```scala mdoc:silent
 import cats.effect.{IO, Resource}
-import cats.effect.std.{Dispatcher, Queue}
+import cats.effect.std.Queue
 import cats.syntax.all._
 
-def ticks(source: TickSource): Resource[IO, Queue[IO, MarketTick]] =
-  Dispatcher.parallel[IO].flatMap { dispatcher =>
-    Resource.eval(Queue.unbounded[IO, MarketTick]).flatMap { queue =>
-      val subscribe = IO(source.subscribe { tick =>
-        dispatcher.unsafeRunAndForget(queue.offer(tick))
-      })
-      Resource.make(subscribe)(registration => IO(registration.close())).as(queue)
-    }
+def ticks(source: TickSource, capacity: Int): Resource[IO, Queue[IO, MarketTick]] =
+  Resource.eval(Queue.unsafeBounded[IO, MarketTick](capacity)).flatMap { queue =>
+    val subscribe = IO(source.subscribe { tick =>
+      val _ = queue.unsafeTryOffer(tick) // false if the queue is full: the tick is dropped
+    })
+    Resource.make(subscribe)(registration => IO(registration.close())).as(queue)
   }
 
 def consume(source: TickSource): IO[Unit] =
-  ticks(source).use { queue =>
+  ticks(source, capacity = 1024).use { queue =>
     queue.take.flatMap(tick => IO.println(s"${tick.symbol}: ${tick.price}")).foreverM
   }
 ```
 
-Closing the resource scope unsubscribes from the source, cancels any submission still in flight, and drops whatever is left in the queue. A callback that races with that unsubscribe can still reach a `Dispatcher` that has already shut down, and the `unsafeRunAndForget` it calls then throws `IllegalStateException` on the calling thread — the thread of the library invoking the callback. A source that cannot rule out such a race should catch that exception in its callback.
+The bound, which must be greater than 1, keeps memory use under control when ticks arrive faster than they are consumed. An impure callback cannot wait for free space without blocking the thread of the library, so `unsafeTryOffer` returns `false` immediately when the queue is full, and the callback has to decide what to do. Here it drops the tick; depending on the source, it could also count the dropped events, or ask the library to slow down if its API allows that. If no event may be lost and the source is known to be slow enough, `Queue.unsafeUnbounded` provides an `unsafeOffer` which always succeeds, at the price of unbounded memory use.
 
-Only the `queue.offer` of each tick goes through the `Dispatcher`; the ticks themselves are handled by the single consumer fiber, in the order they leave the queue. A parallel `Dispatcher` does not guarantee the order in which submitted effects run, so the offers, and therefore the handling, may follow a different order than the callbacks arrived in. If arrival order matters, use `Dispatcher.sequential`, which runs submitted effects strictly in submission order; here the submitted effect is a non-blocking offer, so that choice costs nothing. See the [Dispatcher](std/dispatcher.md) and [Queue](std/queue.md) pages for more details.
+Ticks offered from a single thread are taken in the order they arrived. Closing the resource scope unsubscribes from the source; whatever is left in the queue is dropped.
+
+If the callback needs to run an arbitrary effect rather than just hand over a value, use a [Dispatcher](std/dispatcher.md) instead.
 
 ## Guarantee exclusive access to a resource
 
@@ -251,7 +251,7 @@ job 2: done
 
 Note that a `Mutex` is not reentrant: a fiber that acquires the lock while already holding it will deadlock. If more than one fiber at a time may use the resource, use a [Semaphore](std/semaphore.md) instead; for resources shared per key, use [KeyedMutex](std/keyed-mutex.md). See the [Mutex](std/mutex.md) page for more details.
 
-## Replace `Kleisli` with `IOLocal`
+## Thread state through fibers
 
 Some applications need to make a context available to all effects: a trace id, the current user, or the request being handled. A natural encoding is `Kleisli[IO, Ctx, A]`, but then every function that reads the context must be lifted into `Kleisli`, and every call site must thread it through. [IOLocal](core/io-local.md) offers an alternative: a value which every fiber carries along with it, readable from any effect without changing any signature.
 
