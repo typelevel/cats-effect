@@ -2516,7 +2516,7 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
   }
 
   real("temporal - round up negative sleeps") {
-    IO.sleep(-1.seconds)
+    IO.sleep((-1).seconds)
   }
 
   real("timeout - succeed") {

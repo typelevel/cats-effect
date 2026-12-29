@@ -36,7 +36,8 @@ class KleisliPureConcSuite
     with BaseSuite
     with LowPriorityKleisliInstances {
   import PureConcGenerators._
-  import arbitrary.{catsLawsArbitraryForKleisli => _, _}
+  import arbitrary.catsLawsArbitraryForMiniInt
+  import arbitrary.catsLawsCogenForMiniInt
 
   // This is highly dubious
   implicit def orderKleisli[F[_], A](implicit Ord: Order[F[A]]): Order[Kleisli[F, MiniInt, A]] =

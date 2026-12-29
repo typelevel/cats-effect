@@ -78,7 +78,7 @@ private final class IOFiber[A](
   suspended: AtomicBoolean =>
 
   import IOFiber._
-  import IO.{println => _, _}
+  import IO._
   import IOFiberConstants._
   import TracingConstants._
 
@@ -142,18 +142,18 @@ private final class IOFiber[A](
   private[this] var _cancel: IO[Unit] = IO uncancelable { _ =>
     canceled = true
 
-    // println(s"${name}: attempting cancelation")
+    // System.out.println(s"${name}: attempting cancelation")
 
     /* check to see if the target fiber is suspended */
     if (resume()) {
       /* ...it was! was it masked? */
       if (isUnmasked()) {
         /* ...nope! take over the target fiber's runloop and run the finalizers */
-        // println(s"<$name> running cancelation (finalizers.length = ${finalizers.unsafeIndex()})")
+        // System.out.println(s"<$name> running cancelation (finalizers.length = ${finalizers.unsafeIndex()})")
 
         /* if we have async finalizers, runLoop may return early */
         IO.async_[Unit] { fin =>
-          // println(s"${name}: canceller started at ${Thread.currentThread().getName} + ${suspended.get()}")
+          // System.out.println(s"${name}: canceller started at ${Thread.currentThread().getName} + ${suspended.get()}")
           val ec = currentCtx
           resumeTag = AsyncContinueCanceledWithFinalizerR
           objectState.push(fin)
@@ -168,7 +168,7 @@ private final class IOFiber[A](
         join.void
       }
     } else {
-      // println(s"${name}: had to join")
+      // System.out.println(s"${name}: had to join")
       /* it's already being run somewhere; await the finalizers */
       join.void
     }
@@ -543,7 +543,7 @@ private final class IOFiber[A](
           val cur = cur0.asInstanceOf[OnCancel[Any]]
 
           finalizers.push(EvalOn(cur.fin, currentCtx))
-          // println(s"pushed onto finalizers: length = ${finalizers.unsafeIndex()}")
+          // System.out.println(s"pushed onto finalizers: length = ${finalizers.unsafeIndex()}")
 
           /*
            * the OnCancelK marker is used by `succeeded` to remove the
@@ -658,7 +658,7 @@ private final class IOFiber[A](
              */
             @tailrec
             def loop(): Unit = {
-              // println(s"cb loop sees suspended ${suspended.get} on fiber $name")
+              // System.out.println(s"cb loop sees suspended ${suspended.get} on fiber $name")
               /* try to take ownership of the runloop */
               if (resume()) {
                 // `handle` is published through `suspended`
@@ -901,7 +901,7 @@ private final class IOFiber[A](
             runtime
           )
 
-          // println(s"<$name> spawning <$childName>")
+          // System.out.println(s"<$name> spawning <$childName>")
 
           scheduleFiber(ec, fiber)
 
@@ -1092,7 +1092,7 @@ private final class IOFiber[A](
    * Should be invoked at most once per fiber before termination.
    */
   private[this] def done(oc: OutcomeIO[A]): Unit = {
-    // println(s"<$name> invoking done($oc); callback = ${callback.get()}")
+    // System.out.println(s"<$name> invoking done($oc); callback = ${callback.get()}")
     _join = IO.pure(oc)
     _cancel = IO.unit
 
@@ -1272,7 +1272,7 @@ private final class IOFiber[A](
   private[this] def failed(error: Throwable, depth: Int): IO[Any] = {
     Tracing.augmentThrowable(runtime.enhancedExceptions, error, tracingEvents)
 
-    // println(s"<$name> failed() with $error")
+    // System.out.println(s"<$name> failed() with $error")
     /*val buffer = conts.unsafeBuffer()
 
     var i = conts.unsafeIndex() - 1
@@ -1386,7 +1386,7 @@ private final class IOFiber[A](
   /* Implementations of resume methods */
 
   private[this] def execR(): Unit = {
-    // println(s"$name: starting at ${Thread.currentThread().getName} + ${suspended.get()}")
+    // System.out.println(s"$name: starting at ${Thread.currentThread().getName} + ${suspended.get()}")
     if (canceled) {
       done(IOFiber.OutcomeCanceled.asInstanceOf[OutcomeIO[A]])
     } else {
