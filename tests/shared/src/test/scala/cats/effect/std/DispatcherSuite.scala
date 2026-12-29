@@ -619,6 +619,15 @@ class DispatcherSuite extends BaseSuite with DetectPlatform {
   }
 
   private def answersEverySubmission(name: String, dispatcher: Resource[IO, Dispatcher[IO]]) = {
+    real(s"$name - reject tasks after being released twice") {
+      dispatcher.allocated flatMap {
+        case (runner, release) =>
+          release *> release *> IO(runner.unsafeRunAndForget(IO.unit)).attempt.flatMap { r =>
+            IO(assert(r.left.exists(_.isInstanceOf[IllegalStateException]), r.toString))
+          }
+      }
+    }
+
     // every submission has to be answered: it is either rejected or its future completes
     def answered[A](submit: IO[Future[A]]): IO[Unit] =
       submit.attempt flatMap {

@@ -39,7 +39,7 @@ import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.util.Failure
 
 import java.util.concurrent.ThreadLocalRandom
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 /**
  * A fiber-based supervisor utility for evaluating effects across an impure boundary. This is
@@ -407,8 +407,6 @@ object Dispatcher {
       terminationLatch: Deferred[F, Unit],
       val drained: Deferred[F, Unit]) {
 
-    private[this] val doneR = new AtomicBoolean(false)
-
     // the number of threads inside of offer, plus Int.MinValue once we are closed
     private[this] val offering = new AtomicInteger(0)
 
@@ -419,15 +417,15 @@ object Dispatcher {
       if (n < 0) {
         throw new IllegalStateException("Dispatcher already closed")
       } else if (offering.compareAndSet(n, n + 1)) {
-        queue.unsafeOffer(reg)
-        if (offering.decrementAndGet() == Int.MinValue) poison()
+        try queue.unsafeOffer(reg)
+        finally if (offering.decrementAndGet() == Int.MinValue) poison()
       } else {
         offer(reg)
       }
     }
 
     val close: F[Unit] = Sync[F].delay {
-      if (offering.getAndAdd(Int.MinValue) == 0) poison()
+      if (offering.getAndUpdate(_ | Int.MinValue) == 0) poison()
     }
 
     private[this] def poison(): Unit = queue.unsafeOffer(Registration.PoisonPill())
@@ -483,14 +481,14 @@ object Dispatcher {
           supervisor.supervise(action).void.voidError
 
         case Registration.PoisonPill() =>
-          Sync[F].delay(doneR.set(true)) *> drained.complete(()).void
+          drained.complete(()).void
       }
 
       // we're poisoned *first* but our supervisor is killed *last*
       // when this happens, we just block on the termination latch to
       // avoid weirdness. there's still a small gap even then, so we
       // toss in a cede to avoid starvation pathologies
-      Sync[F].delay(doneR.get()).ifM(terminationLatch.get >> Spawn[F].cede, step >> run)
+      drained.tryGet.map(_.isDefined).ifM(terminationLatch.get >> Spawn[F].cede, step >> run)
     }
   }
 
