@@ -121,7 +121,7 @@ val ArmNativeEnv = Map("LLVM_BIN" -> ScalaNativeLLVM)
 
 val Scala212 = "2.12.21"
 val Scala213 = "2.13.18"
-val Scala3 = "3.3.7"
+val Scala3 = "3.3.9"
 
 ThisBuild / crossScalaVersions := Seq(Scala3, Scala212, Scala213)
 ThisBuild / githubWorkflowScalaVersions := crossScalaVersions.value
@@ -142,11 +142,7 @@ val ScalaJSJava = OldGuardJava
 val ScalaNativeJava = OldGuardJava
 val GraalVM = JavaSpec.graalvm("25")
 
-ThisBuild / githubWorkflowJavaVersions := Seq(
-  OldGuardJava,
-  ScalaJava,
-  LTSJava,
-  GraalVM)
+ThisBuild / githubWorkflowJavaVersions := Seq(OldGuardJava, ScalaJava, LTSJava, GraalVM)
 ThisBuild / githubWorkflowOSes := Seq(PrimaryOS, ArmOS, Windows, MacOS)
 
 ThisBuild / githubWorkflowBuildPreamble ++= Seq(
@@ -253,7 +249,7 @@ ThisBuild / githubWorkflowBuildMatrixExclusions := {
         MatrixExclude(Map("os" -> Windows, "scala" -> scala, "ci" -> CI.JVM.command)),
         MatrixExclude(Map("os" -> MacOS, "scala" -> scala, "ci" -> CI.JVM.command)))
     } ++ Seq(
-      MatrixExclude(Map("os" -> MacOS, "java" -> OldGuardJava.render)),
+      MatrixExclude(Map("os" -> MacOS, "java" -> OldGuardJava.render))
     )
 
   val jsScalaFilters = for {
