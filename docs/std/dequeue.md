@@ -38,8 +38,8 @@ trait Dequeue[F[_], A] extends Queue[F, A] {
 ```
 
 A `Dequeue` may be constructed as `bounded` or `unbounded`. If bounded then
-`offer` may block the fiber if the pqueue is already full. `take` is
-fiber blocking if the pqueue is empty.
+`offer` may block the fiber if the dequeue is already full. `take` is
+fiber blocking if the dequeue is empty.
 
 ## Variance
 
