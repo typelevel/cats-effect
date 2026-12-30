@@ -432,7 +432,7 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
 
       try {
         val test = round.replicateA_(6250).parReplicateA_(4)
-        assert(test.unsafeRunTimed(20.seconds).nonEmpty)
+        assert(test.unsafeRunTimed(10.seconds).nonEmpty)
         assertEquals(leaks.get(), 0)
       } finally {
         runtime.shutdown()
