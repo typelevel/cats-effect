@@ -28,9 +28,9 @@ private[effect] final class RingBuffer private (logSize: Int) {
   private[this] var index: Int = 0
 
   def push(te: TracingEvent): Unit = {
-    val idx = index & mask
+    val idx = index
     buffer(idx) = te
-    index += 1
+    index = (idx + 1) & mask
   }
 
   def peek: TracingEvent = buffer((index - 1) & mask)
@@ -44,10 +44,9 @@ private[effect] final class RingBuffer private (logSize: Int) {
     if (buf ne null) {
       val msk = mask
       val idx = index
-      val start = math.max(idx - length, 0)
-      val end = idx
-      var i = start
-      while (i < end) {
+      val count = if (buf(msk) eq null) idx else length
+      var i = idx - count
+      while (i != idx) {
         result ::= buf(i & msk)
         i += 1
       }
