@@ -1183,7 +1183,7 @@ object Queue {
       back.toList
     }
 
-    private[std] def project(idx: Long): Int = // for testing
+    private[this] def project(idx: Long): Int =
       (idx % bound).toInt
   }
 

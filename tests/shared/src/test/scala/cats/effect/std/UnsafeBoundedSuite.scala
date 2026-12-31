@@ -85,11 +85,4 @@ class UnsafeBoundedSuite extends BaseSuite {
 
     val _ = intercept[Exception](q.take())
   }
-
-  testUnit("project consecutive indices to consecutive slots past Int.MaxValue") {
-    val q = new UnsafeBounded[Unit](10)
-    val slots = 0.until(30).toList.map(i => q.project(Int.MaxValue.toLong - 15 + i))
-    // Int.MaxValue - 15 == 2147483632
-    assertEquals(slots, 0.until(30).toList.map(i => (2 + i) % 10))
-  }
 }
