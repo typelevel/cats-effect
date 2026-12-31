@@ -21,9 +21,7 @@ import cats.arrow.FunctionK
 import cats.data.{EitherT, Ior, IorT, Kleisli, OptionT, WriterT}
 import cats.implicits._
 
-import org.typelevel.scalaccompat.annotation.unused
-
-import scala.annotation.tailrec
+import scala.annotation.{nowarn, tailrec}
 import scala.concurrent.{ExecutionContext, Future}
 
 import java.util.concurrent.Executor
@@ -298,7 +296,8 @@ trait Async[F[_]] extends AsyncPlatform[F] with Sync[F] with Temporal[F] {
    * @param limit
    *   The maximum number of stages to evaluate prior to forcibly yielding to `F`
    */
-  def syncStep[G[_], A](fa: F[A], @unused limit: Int)(implicit G: Sync[G]): G[Either[F[A], A]] =
+  @nowarn("msg=never used|unused explicit parameter")
+  def syncStep[G[_], A](fa: F[A], limit: Int)(implicit G: Sync[G]): G[Either[F[A], A]] =
     G.pure(Left(fa))
 
   /*
