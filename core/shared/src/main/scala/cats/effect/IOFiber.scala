@@ -873,12 +873,12 @@ private final class IOFiber[A](
 
             if (!shouldFinalize()) {
               /* we weren't canceled, so resume the runloop */
-              result match {
-                case Left(t) =>
-                  runLoop(failed(t, 0), nextCancelation, nextAutoCede)
-                case Right(a) =>
-                  runLoop(succeeded(a, 0), nextCancelation, nextAutoCede)
+              val next = result match {
+                case Left(t) => failed(t, 0)
+                case Right(a) => succeeded(a, 0)
               }
+
+              runLoop(next, nextCancelation, nextAutoCede)
             } else if (outcome == null) {
               /*
                * we were canceled, but `cancel` cannot run the finalisers
