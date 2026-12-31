@@ -204,7 +204,7 @@ If the callback needs to run an arbitrary effect rather than just hand over a va
 
 ## Guarantee exclusive access to a resource
 
-When several fibers share a resource, for example a printer, a file, or a device, it is often necessary to guarantee that only one of them uses it at a time. [Mutex](std/mutex.md) provides exactly this: a fiber that acquires its lock blocks every other fiber until it releases it.
+When several fibers share a resource, for example a printer, a file, or a device, it is often necessary to guarantee that only one of them uses it at a time. [Mutex](std/mutex.md) provides exactly this: once a fiber acquires the lock, every other fiber trying to acquire it will be blocked until the first fiber releases it.
 
 Consider a printer which should never print two jobs at the same time:
 
