@@ -253,7 +253,7 @@ Note that a `Mutex` is not reentrant: a fiber that acquires the lock while alrea
 
 ## Thread state through fibers
 
-Some applications need to make a context available to all effects: a trace id, the current user, or the request being handled. A natural encoding is `Kleisli[IO, Ctx, A]`, but then every function that reads the context must be lifted into `Kleisli`, and every call site must thread it through. [IOLocal](core/io-local.md) offers an alternative: a value which every fiber carries along with it, readable from any effect without changing any signature.
+Some applications need to make a context available to all effects: a trace id, the current user, or the request being handled. Passing it as a parameter means that every function on the way to the code that needs the context has to accept it and pass it on. [IOLocal](core/io-local.md) offers an alternative: a value which every fiber carries along with it, readable from any effect without changing any signature.
 
 Say we want every log line of a request to be tagged with its request id:
 
