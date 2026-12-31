@@ -54,3 +54,7 @@ Most releases will be made from the major/minor series branch (e.g. `series/3.5.
 ## Licensing
 
 Cats Effect is licensed under the Apache Software License 2.0. Opening a pull request is to be considered affirmative consent to incorporate your changes into the project, granting an unrestricted license to Typelevel to distribute and derive new work from your changes, as per the contribution terms of ASL 2.0. You also affirm that you own the rights to the code you are contributing. All contributors retain the copyright to their own work.
+
+## Typelevel Contributing Guide
+
+Contributors should also review the overall [Typelevel contributing guide](https://typelevel.org/projects/contributing-guide.html), which contain additional advice on scoping pull requests and our [AI use policy](https://typelevel.org/projects/contributing-guide.html#use-of-ai-tools).
