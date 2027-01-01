@@ -39,7 +39,7 @@ import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.util.Failure
 
 import java.util.concurrent.ThreadLocalRandom
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 /**
  * A fiber-based supervisor utility for evaluating effects across an impure boundary. This is
@@ -251,15 +251,14 @@ object Dispatcher {
 
     // the outer supervisor is for the worker fibers
     // the inner supervisor is for tasks (if parallel) and finalizers
-    Supervisor[F](await = await, checkRestart = always) flatMap { supervisor =>
-      // we only need this flag to raise the IllegalStateException after closure (Supervisor can't do it for us)
+    // cancelation actions get their own supervisor, which closes after everything they wait for
+    val cancelationsF = Supervisor[F](await = true)
+    val supervisorF = Supervisor[F](await = await, checkRestart = always)
 
-      val termination = Resource.make(Sync[F].delay(new AtomicBoolean(false)))(doneR =>
-        Sync[F].delay(doneR.set(true)))
-
+    (cancelationsF, supervisorF) flatMapN { (cancelations, supervisor) =>
       val awaitTermination = Resource.make(Concurrent[F].deferred[Unit])(_.complete(()).void)
 
-      (awaitTermination, termination) flatMapN { (terminationLatch, doneR) =>
+      awaitTermination flatMap { terminationLatch =>
         val executorF =
           if (parallel)
             Executor.parallel[F](await)
@@ -271,29 +270,30 @@ object Dispatcher {
         // note this scopes the executors *outside* the workers, meaning the workers shut down first
         // I think this is what we want, since it avoids enqueue race conditions
         executorF flatMap { executor =>
-          val workerF = Worker[F](executor, terminationLatch)
+          val workerF = Resource.eval(Worker[F](cancelations, executor, terminationLatch))
           val workersF =
             if (parallel)
               workerF.replicateA(Cpus).map(_.toArray)
             else
               workerF.map(w => Array(w))
 
-          workersF evalMap { workers =>
-            Async[F].executionContext flatMap { ec =>
+          workersF flatMap { workers =>
+            Resource.eval(Async[F].executionContext) flatMap { ec =>
               val launchAll = 0.until(workers.length).toList traverse_ { i =>
                 supervisor.supervise(workers(i).run)
               }
 
-              launchAll.as(new Dispatcher[F] {
+              val shutdown = workers.toList.traverse_(_.close) *>
+                workers.toList.traverse_(_.drained.get).whenA(parallel)
+
+              val launched = Resource.make(launchAll)(_ => shutdown)
+
+              launched.as(new Dispatcher[F] {
                 def unsafeToFutureCancelable[A](fa: F[A]): (Future[A], () => Future[Unit]) = {
                   def inner[E](
                       fe: F[E],
                       result: Promise[E],
                       finalizer: Boolean): () => Future[Unit] = {
-                    if (doneR.get()) {
-                      throw new IllegalStateException("Dispatcher already closed")
-                    }
-
                     val stateR = new AtomicReference[RegState[F]] // empty for now, see below
 
                     // forward atomicity guarantees onto promise completion
@@ -329,13 +329,13 @@ object Dispatcher {
                         workers(0)
 
                     if (finalizer) {
-                      worker.queue.unsafeOffer(Registration.Finalizer(promisory))
+                      worker.offer(Registration.Finalizer(promisory))
 
                       // cannot cancel a cancel
                       () => Future.failed(new UnsupportedOperationException)
                     } else {
                       val reg = new Registration.Primary(stateR)
-                      worker.queue.unsafeOffer(reg)
+                      worker.offer(reg)
 
                       @tailrec
                       def cancel(): Future[Unit] = {
@@ -401,12 +401,34 @@ object Dispatcher {
   }
 
   private final class Worker[F[_]: Async](
-      val queue: UnsafeAsyncQueue[F, Registration[F]],
+      queue: UnsafeAsyncQueue[F, Registration[F]],
       supervisor: Supervisor[F],
       executor: Executor[F],
-      terminationLatch: Deferred[F, Unit]) {
+      terminationLatch: Deferred[F, Unit],
+      val drained: Deferred[F, Unit]) {
 
-    private[this] val doneR = new AtomicBoolean(false)
+    // the number of threads inside of offer, plus Int.MinValue once we are closed
+    private[this] val offering = new AtomicInteger(0)
+
+    // the last thread out leaves the pill, so everything we have accepted is ahead of it
+    @tailrec
+    def offer(reg: Registration[F]): Unit = {
+      val n = offering.get()
+      if (n < 0) {
+        throw new IllegalStateException("Dispatcher already closed")
+      } else if (offering.compareAndSet(n, n + 1)) {
+        try queue.unsafeOffer(reg)
+        finally if (offering.decrementAndGet() == Int.MinValue) poison()
+      } else {
+        offer(reg)
+      }
+    }
+
+    val close: F[Unit] = Sync[F].delay {
+      if (offering.getAndUpdate(_ | Int.MinValue) == 0) poison()
+    }
+
+    private[this] def poison(): Unit = queue.unsafeOffer(Registration.PoisonPill())
 
     def run: F[Unit] = {
       val step = queue.take flatMap {
@@ -459,34 +481,31 @@ object Dispatcher {
           supervisor.supervise(action).void.voidError
 
         case Registration.PoisonPill() =>
-          Sync[F].delay(doneR.set(true))
+          drained.complete(()).void
       }
 
       // we're poisoned *first* but our supervisor is killed *last*
       // when this happens, we just block on the termination latch to
       // avoid weirdness. there's still a small gap even then, so we
       // toss in a cede to avoid starvation pathologies
-      Sync[F].delay(doneR.get()).ifM(terminationLatch.get >> Spawn[F].cede, step >> run)
+      drained.tryGet.map(_.isDefined).ifM(terminationLatch.get >> Spawn[F].cede, step >> run)
     }
   }
 
   private object Worker {
 
     def apply[F[_]: Async](
+        supervisor: Supervisor[F],
         executor: Executor[F],
-        terminationLatch: Deferred[F, Unit]): Resource[F, Worker[F]] = {
-      // we make a new supervisor just for cancelation actions
-      Supervisor[F](false) flatMap { supervisor =>
-        val initF = Sync[F].delay(
-          new Worker[F](
-            new UnsafeAsyncQueue[F, Registration[F]](),
-            supervisor,
-            executor,
-            terminationLatch))
-
-        Resource.make(initF)(w => Sync[F].delay(w.queue.unsafeOffer(Registration.PoisonPill())))
+        terminationLatch: Deferred[F, Unit]): F[Worker[F]] =
+      Concurrent[F].deferred[Unit] map { drained =>
+        new Worker[F](
+          new UnsafeAsyncQueue[F, Registration[F]](),
+          supervisor,
+          executor,
+          terminationLatch,
+          drained)
       }
-    }
   }
 
   private abstract class Executor[F[_]] {
