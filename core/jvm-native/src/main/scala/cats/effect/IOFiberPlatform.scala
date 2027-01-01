@@ -94,6 +94,7 @@ private[effect] abstract class IOFiberPlatform[A] extends AtomicBoolean(false) {
 
                     ()
                   } else {
+                    Thread.interrupted()
                     val cb0 = cb.getAndSet(null)
                     if (cb0 != null) {
                       cb0(RightUnit)

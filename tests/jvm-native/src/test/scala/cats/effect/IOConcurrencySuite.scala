@@ -391,6 +391,54 @@ trait IOConcurrencySuite extends DetectPlatform { this: BaseSuite =>
       }
     }
 
+    testUnit("interruptible does not leak interrupts into a custom thread pool") {
+      val compute = Executors.newFixedThreadPool(4)
+      val executor = Executors.newCachedThreadPool()
+      val leaks = new AtomicInteger(0)
+
+      val ec = new ExecutionContext {
+        def execute(r: Runnable): Unit =
+          executor.execute { () =>
+            r.run()
+            if (Thread.interrupted()) {
+              leaks.incrementAndGet()
+              ()
+            }
+          }
+
+        def reportFailure(t: Throwable): Unit = t.printStackTrace()
+      }
+
+      implicit val runtime: IORuntime = IORuntime
+        .builder()
+        .setCompute(ExecutionContext.fromExecutor(compute), () => compute.shutdown())
+        .setBlocking(ec, () => executor.shutdown())
+        .build()
+
+      // the leak needs the cancelation to land just as the action completes,
+      // so we vary the timing of both to hit that window in some of the rounds
+      def spin(maxNanos: Long): Unit = {
+        val end = System.nanoTime() + ThreadLocalRandom.current().nextLong(maxNanos)
+        while (System.nanoTime() < end) {}
+      }
+
+      val round = IO(new CountDownLatch(1)).flatMap { started =>
+        IO.interruptible {
+          started.countDown()
+          spin(5000)
+        }.start
+          .flatMap(f => IO.blocking { started.await(); spin(8000) } *> f.cancel)
+      }
+
+      try {
+        val test = round.replicateA_(6250).parReplicateA_(4)
+        assert(test.unsafeRunTimed(10.seconds).nonEmpty)
+        assertEquals(leaks.get(), 0)
+      } finally {
+        runtime.shutdown()
+      }
+    }
+
     // this test ensures that we always see the timer, even when it fires just as we're about to park
     testUnit("run a timer when detecting just prior to park") {
       val (pool, _, shutdown) = IORuntime.createWorkStealingComputeThreadPool(threads = 1)
