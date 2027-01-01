@@ -134,6 +134,15 @@ import scala.concurrent.duration.{Duration, FiniteDuration}
  * `Monoid`, so make sure to explore those instances as well as the other methods not covered
  * here.
  *
+ * ===Stack and Memory Safety===
+ *
+ * The `Resource` monad implementation is stack-safe. However, monadic recursion (ie. `tailRecM`
+ * or recursive `flatMap` chains) accumulates finalizers for each step, consuming memory until
+ * the entire composed resource is freed. Use [[Resource$.untilDefined]] or `NonEmptyHotSwap`
+ * when you need to repeatedly use and release resources.
+ *
+ * ===Encoding===
+ *
  * `Resource` is encoded as a data structure, an ADT, described by the following node types:
  *
  *   - [[Resource.Allocate Allocate]]
@@ -883,6 +892,25 @@ object Resource extends ResourceFOInstances0 with ResourceHOInstances0 with Reso
    */
   def suspend[F[_], A](fr: F[Resource[F, A]]): Resource[F, A] =
     Resource.eval(fr).flatMap(x => x)
+
+  /**
+   * Repeatedly try to acquire a resource until it contains `Some` `A`. Each intermediate
+   * resource that contains `None` will be released before the next attempt is made.
+   *
+   * Unlike `untilDefinedM`, this method will not accumulate finalizers.
+   */
+  def untilDefined[F[_], A](resource: Resource[F, Option[A]])(
+      implicit F: MonadCancelThrow[F]): Resource[F, A] =
+    Resource.applyFull { poll =>
+      F.untilDefinedM {
+        poll(resource.allocatedCase).flatMap {
+          case (None, release) =>
+            release(ExitCase.Succeeded).as(Option.empty[(A, ExitCase => F[Unit])])
+          case (Some(value), release) =>
+            F.pure[Option[(A, ExitCase => F[Unit])]](Some((value, release)))
+        }
+      }
+    }
 
   /**
    * Creates a resource from an acquiring effect and a release function.

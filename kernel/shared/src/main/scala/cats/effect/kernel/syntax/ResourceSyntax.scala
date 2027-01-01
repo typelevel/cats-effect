@@ -16,14 +16,25 @@
 
 package cats.effect.kernel.syntax
 
-import cats.effect.kernel.Resource
+import cats.effect.kernel.{MonadCancelThrow, Resource}
 
 trait ResourceSyntax {
   implicit def effectResourceOps[F[_], A](wrapped: F[A]): EffectResourceOps[F, A] =
     new EffectResourceOps(wrapped)
+
+  implicit def resourceOptionOps[F[_], A](
+      wrapped: Resource[F, Option[A]]): ResourceOptionOps[F, A] =
+    new ResourceOptionOps(wrapped)
 }
 
 final class EffectResourceOps[F[_], A] private[syntax] (private[syntax] val wrapped: F[A])
     extends AnyVal {
   def toResource: Resource[F, A] = Resource.eval(wrapped)
+}
+
+final class ResourceOptionOps[F[_], A] private[syntax] (
+    private[syntax] val wrapped: Resource[F, Option[A]])
+    extends AnyVal {
+  def untilDefined(implicit F: MonadCancelThrow[F]): Resource[F, A] =
+    Resource.untilDefined(wrapped)
 }
