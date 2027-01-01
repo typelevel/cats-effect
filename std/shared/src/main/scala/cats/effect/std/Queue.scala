@@ -1184,7 +1184,7 @@ object Queue {
     }
 
     private[this] def project(idx: Long): Int =
-      ((idx & Int.MaxValue) % bound).toInt
+      (idx % bound).toInt
   }
 
   implicit def catsInvariantForQueue[F[_]: Functor]: Invariant[Queue[F, *]] =
