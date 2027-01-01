@@ -117,7 +117,7 @@ object IORuntime extends IORuntimeCompanionPlatform {
       pollers: List[Any],
       shutdown: () => Unit,
       config: IORuntimeConfig): IORuntime =
-    apply(compute, blocking, scheduler, pollers, shutdown, config, null)
+    apply(compute, blocking, scheduler, pollers, shutdown, config, FiberHooks.Noop)
 
   private[effect] def apply(
       compute: ExecutionContext,
@@ -174,7 +174,7 @@ object IORuntime extends IORuntimeCompanionPlatform {
       scheduler,
       Nil,
       fiberMonitor,
-      null,
+      FiberHooks.Noop,
       shutdown,
       config,
       metrics)
@@ -200,7 +200,7 @@ object IORuntime extends IORuntimeCompanionPlatform {
       scheduler,
       Nil,
       new NoOpFiberMonitor(),
-      null,
+      FiberHooks.Noop,
       () => (),
       config,
       metrics)

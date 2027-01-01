@@ -117,17 +117,15 @@ private final class IOFiber[A](
 
   def getLocal[B](local: IOLocal[B]): B = local.getOrDefault(localState)
 
-  private[effect] def startHooks(): Unit = {
-    val hooks = runtime.fiberHooks
-    if (hooks ne null) hooks.onStart(this)
-  }
+  private[effect] def startHooks(): Unit =
+    runtime.fiberHooks.onStart(this)
 
   override def run(): Unit = {
     // insert a read barrier after every async boundary
     readBarrier()
 
     val hooks = runtime.fiberHooks
-    val hooksToken = if (hooks ne null) hooks.onResume(this) else null
+    val hooksToken = hooks.onResume(this)
 
     if (TrackFiberContext) {
       IOFiber.setCurrentIOFiber(this)
@@ -145,17 +143,15 @@ private final class IOFiber[A](
       case 8 => () // DoneR
     }
 
-    if (hooks ne null) hooks.onSuspend(hooksToken)
+    hooks.onSuspend(hooksToken)
 
     if (TrackFiberContext) {
       IOFiber.setCurrentIOFiber(null)
     }
   }
 
-  private[this] def hooksLocalsChange(): Unit = {
-    val hooks = runtime.fiberHooks
-    if (hooks ne null) hooks.onLocalsChange(this)
-  }
+  private[this] def hooksLocalsChange(): Unit =
+    runtime.fiberHooks.onLocalsChange(this)
 
   /* backing fields for `cancel` and `join` */
 

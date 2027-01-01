@@ -72,11 +72,18 @@ object FiberHooks {
   // Resume and changes run in registration order; suspend runs in reverse.
   private[effect] def compose(hooks: List[FiberHooks]): FiberHooks =
     hooks match {
-      case Nil => null
+      case Nil => Noop
       case h :: Nil => h
       case first :: second :: Nil => new Pair(first, second)
       case hs => new Composite(hs.toArray)
     }
+
+  // The default when no hooks are registered; never composed with registered hooks.
+  private[effect] object Noop extends FiberHooks {
+    def onResume(locals: FiberLocals): AnyRef = null
+    def onLocalsChange(locals: FiberLocals): Unit = ()
+    def onSuspend(token: AnyRef): Unit = ()
+  }
 
   private final class Pair(first: FiberHooks, second: FiberHooks) extends FiberHooks {
     override def onStart(locals: FiberLocals): Unit = {

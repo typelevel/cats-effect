@@ -346,14 +346,14 @@ class FiberHooksSuite extends BaseSuite {
     }
   }
 
-  testUnit("composition uses a single hook directly and returns null for no hooks") {
+  testUnit("composition uses a single hook directly and the no-op hook for no hooks") {
     val hook = new FiberHooks {
       def onResume(locals: FiberLocals): AnyRef = null
       def onLocalsChange(locals: FiberLocals): Unit = ()
       def onSuspend(token: AnyRef): Unit = ()
     }
     assert(FiberHooks.compose(List(hook)) eq hook)
-    assertEquals(FiberHooks.compose(Nil), null)
+    assert(FiberHooks.compose(Nil) eq FiberHooks.Noop)
   }
 
   testUnit("two hooks preserve token identity and callback order") {
