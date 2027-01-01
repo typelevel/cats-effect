@@ -253,7 +253,7 @@ Note that a `Mutex` is not reentrant: a fiber that acquires the lock while alrea
 
 ## Thread state through fibers
 
-Some applications need to make a context available to all effects: a trace id, the current user, or the request being handled. Passing it as a parameter means that every function on the way to the code that needs the context has to accept it and pass it on. [IOLocal](core/io-local.md) offers an alternative: a value which every fiber carries along with it, readable from any effect without changing any signature.
+Some applications need to make a context available to all effects: a trace id, the current user, or the request being handled. When the context is an ordinary value, every change to it produces a new value, which has to be kept in another variable and passed on. With [IOLocal](core/io-local.md) there is no changed state to keep track of: the `IOLocal` itself still has to be passed to the code that uses it, but its value can be changed in place, and the change is effectively only visible within the current fiber.
 
 Say we want every log line of a request to be tagged with its request id:
 
@@ -266,7 +266,7 @@ import cats.effect.{IO, IOLocal}
 
 class RequestHandler(local: IOLocal[Ctx]) {
 
-  // no Ctx parameter anywhere: the context is read from the ambient IOLocal
+  // reads the context of the current fiber
   def handle(request: String): IO[Unit] =
     local.get.flatMap { ctx =>
       IO.println(s"[${ctx.requestId}] handling $request")
@@ -296,4 +296,4 @@ def app: IO[Unit] =
 
 Both requests run concurrently, yet each log line is tagged with its own request id, never with another request's id or with the default. This is the key difference from a shared `Ref`: a forked fiber operates on a copy of the context, so concurrent requests never observe each other's modifications, and a parent never sees the modifications of its children. When changes to state need to be propagated to all fibers, use a [Ref](std/ref.md) instead.
 
-`IOLocal` is specific to `IO`; code that is polymorphic in the effect type can use `IOLocal#asLocal` to get a cats-mtl `Local` backed by it. See [IOLocal](core/io-local.md) for the precise semantics and for interoperability with the JDK `ThreadLocal` API.
+`IOLocal` is specific to `IO`; code that is polymorphic in the effect type can use `IOLocal#asLocal` to get a cats-mtl `Local` backed by it. Another option for such code is `cats.data.Kleisli`, which passes the context to each effect as an argument. See [IOLocal](core/io-local.md) for the precise semantics and for interoperability with the JDK `ThreadLocal` API.
