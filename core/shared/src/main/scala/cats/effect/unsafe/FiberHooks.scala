@@ -48,8 +48,11 @@ abstract class FiberHooks {
   def onResume(locals: FiberLocals): AnyRef
 
   /**
-   * Called when the running fiber's local state changes, between [[onResume]] and
-   * [[onSuspend]].
+   * Called after each change to the fiber's local state. Locals can only change while the fiber
+   * is running, so every change is reported, always between [[onResume]] and [[onSuspend]].
+   *
+   * Locals inherited from the parent fiber are not reported as a change: they are already
+   * visible in [[onStart]] and [[onResume]].
    */
   def onLocalsChange(locals: FiberLocals): Unit
 
