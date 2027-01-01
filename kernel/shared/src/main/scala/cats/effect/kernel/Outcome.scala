@@ -35,10 +35,22 @@ import scala.util.{Either, Left, Right}
 
 /**
  * Represents the result of the execution of a fiber. It may terminate in one of 3 states:
- *   1. Succeeded(fa) The fiber completed with a value.
  *
- * A commonly asked question is why this wraps a value of type `F[A]` rather than one of type
- * `A`. This is to support monad transformers. Consider
+ *   1. Succeeded(fa) The fiber completed with a value.
+ *   2. Errored(e) The fiber exited with an error.
+ *   3. Canceled() The fiber was canceled, either externally or self-canceled via
+ *      `MonadCancel[F]#canceled`.
+ *
+ * ==Usage==
+ *
+ * Instead of matching one outcomes directly, you should usually use the provided [[embed]],
+ * [[embedNever]], or [[embedError]] methods. [[Fiber]] also provides [[Fiber.join join]]
+ * variants to embed the outcomes directly.
+ *
+ * ==Using Succeeded's Effect==
+ *
+ * A commonly asked question is why [[Outcome.Succeeded Succeeded]] wraps a value of type `F[A]`
+ * rather than one of type `A`. This is to support monad transformers. Consider
  *
  * {{{
  * val oc: OptionT[IO, Outcome[OptionT[IO, *], Throwable, Int]] =
@@ -62,31 +74,61 @@ import scala.util.{Either, Left, Right}
  * In general you can assume that binding on the value of type `F[A]` contained in `Succeeded`
  * does not perform further effects. In the case of `IO` that means that the outcome has been
  * constructed as `Outcome.Succeeded(IO.pure(result))`.
- *
- *   2. Errored(e) The fiber exited with an error.
- *   3. Canceled() The fiber was canceled, either externally or self-canceled via
- *      `MonadCancel[F]#canceled`.
  */
 sealed trait Outcome[F[_], E, A] extends Product with Serializable {
   import Outcome._
 
+  /**
+   * Transforms this outcome into an effect, providing a fallback value to use if it is
+   * `Canceled`.
+   *
+   * @see
+   *   [[embedNever]] for a version that never completes on cancelation.
+   * @see
+   *   [[embedError]] for a version that treats cancelation as an error.
+   * @see
+   *   [[fold]] for a fully general version.
+   * @see
+   *   [[Fiber.joinWith]] to embed the outcome directly when joining a fiber.
+   */
   def embed(onCancel: F[A])(implicit F: MonadCancel[F, E]): F[A] =
     fold(onCancel, F.raiseError, identity)
 
+  /**
+   * Transforms this outcome into an effect that is non-terminating if it is `Canceled`.
+   *
+   * @see
+   *   [[embed]] for a version that provides a fallback effect on cancelation.
+   * @see
+   *   [[embedError]] for a version that treats cancelation as an error.
+   * @see
+   *   [[fold]] for a fully general version.
+   * @see
+   *   [[Fiber.joinWithNever]] to embed the outcome directly when joining a fiber.
+   */
   def embedNever(implicit F: GenSpawn[F, E]): F[A] =
     embed(F.never)
 
   /**
-   * Allows the restoration to a normal development flow from an Outcome.
+   * Transforms this outcome into an effect that raises an error if it is `Canceled`.
    *
-   * This can be useful for storing the state of a running computation and then waiters for that
-   * data can act and continue forward on that shared outcome. Cancelation is encoded as a
-   * `CancellationException`.
+   * @see
+   *   [[embed]] for a version that provides a fallback effect on cancelation.
+   * @see
+   *   [[embedError]] for a version that treats cancelation as an error.
+   * @see
+   *   [[fold]] for a fully general version.
+   *
+   * @throws java.util.concurrent.CancellationException
+   *   when the outcome is canceled.
    */
   def embedError(implicit F: MonadCancel[F, E], ev: Throwable <:< E): F[A] =
     embed(
       F.raiseError(ev(new java.util.concurrent.CancellationException("Outcome was Canceled"))))
 
+  /**
+   * Transform this outcome into a different type.
+   */
   def fold[B](canceled: => B, errored: E => B, completed: F[A] => B): B =
     this match {
       case Canceled() => canceled
@@ -94,6 +136,9 @@ sealed trait Outcome[F[_], E, A] extends Product with Serializable {
       case Succeeded(fa) => completed(fa)
     }
 
+  /**
+   * Change the effect type of this outcome given a natural transformation from `F` to `G`.
+   */
   def mapK[G[_]](f: F ~> G): Outcome[G, E, A] =
     this match {
       case Canceled() => Canceled()
