@@ -647,6 +647,11 @@ private final class IOFiber[A](
               e
             }
 
+            result match {
+              case Left(t) if !UnsafeNonFatal(t) => onFatalFailure(t)
+              case _ => ()
+            }
+
             /*
              * We *need* to own the runloop to resume `get`, so we CAS loop
              * on `suspended` (via `resume`) to handle the race where `get`
