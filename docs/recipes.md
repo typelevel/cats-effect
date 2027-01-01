@@ -294,6 +294,6 @@ def app: IO[Unit] =
   }
 ```
 
-Both requests run concurrently, yet each log line is tagged with its own request id, never with another request's id or with the default. This is the key difference from a shared `Ref`: a forked fiber operates on a copy of the context, so concurrent requests never observe each other's modifications, and a parent never sees the modifications of its children. For state that fibers should share, use a [Ref](std/ref.md) instead.
+Both requests run concurrently, yet each log line is tagged with its own request id, never with another request's id or with the default. This is the key difference from a shared `Ref`: a forked fiber operates on a copy of the context, so concurrent requests never observe each other's modifications, and a parent never sees the modifications of its children. When changes to state need to be propagated to all fibers, use a [Ref](std/ref.md) instead.
 
 `IOLocal` is specific to `IO`; code that is polymorphic in the effect type can use `IOLocal#asLocal` to get a cats-mtl `Local` backed by it. See [IOLocal](core/io-local.md) for the precise semantics and for interoperability with the JDK `ThreadLocal` API.
