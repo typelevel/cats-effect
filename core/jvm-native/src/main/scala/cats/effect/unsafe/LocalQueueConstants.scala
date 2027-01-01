@@ -16,7 +16,6 @@
 
 package cats.effect.unsafe
 
-// a native-specific mirror of LocalQueueConstants.java
 private object LocalQueueConstants {
 
   /**
