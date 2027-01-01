@@ -1145,6 +1145,8 @@ sealed abstract class IO[+A] private () extends IOPlatform[A] {
       runtime.fiberErrorCbs.put(failure)
     }
 
+    fiber.startHooks()
+
     runtime.compute.execute(fiber)
     fiber
   }

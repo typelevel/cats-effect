@@ -169,6 +169,12 @@ trait IOApp {
   protected def runtimeConfig: unsafe.IORuntimeConfig = unsafe.IORuntimeConfig()
 
   /**
+   * Hooks for the application's runtime, in registration order. Ignored when [[runtime]] is
+   * overridden.
+   */
+  protected def fiberHooks: List[unsafe.FiberHooks] = Nil
+
+  /**
    * Configures the action to perform when unhandled errors are caught by the runtime. By
    * default, this simply delegates to [[cats.effect.std.Console!.printStackTrace]]. It is safe
    * to perform any `IO` action within this handler; it will not block the progress of the
@@ -213,8 +219,10 @@ trait IOApp {
           compute,
           compute,
           IORuntime.defaultScheduler,
+          Nil,
           () => IORuntime.resetGlobal(),
-          runtimeConfig)
+          runtimeConfig,
+          unsafe.FiberHooks.compose(fiberHooks))
       }
 
       _runtime = IORuntime.global

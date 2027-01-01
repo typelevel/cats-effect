@@ -32,7 +32,8 @@ final class IORuntimeBuilder protected (
     protected var customScheduler: Option[(Scheduler, () => Unit)] = None,
     protected var extraShutdownHooks: List[() => Unit] = Nil,
     protected var builderExecuted: Boolean = false,
-    protected var failureReporter: Throwable => Unit = _.printStackTrace()
+    protected var failureReporter: Throwable => Unit = _.printStackTrace(),
+    protected var fiberHooks: List[FiberHooks] = Nil
 ) extends IORuntimeBuilderPlatform {
 
   /**
@@ -121,6 +122,18 @@ final class IORuntimeBuilder protected (
 
   def setFailureReporter(f: Throwable => Unit) = {
     failureReporter = f
+    this
+  }
+
+  /**
+   * Adds hooks to the runtime. Resume and local-change callbacks run in registration order;
+   * suspend callbacks run in reverse.
+   *
+   * @param hooks
+   *   the hooks to invoke around every fiber slice on the created runtime
+   */
+  def addFiberHooks(hooks: FiberHooks): IORuntimeBuilder = {
+    fiberHooks = hooks :: fiberHooks
     this
   }
 
