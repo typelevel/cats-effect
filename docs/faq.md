@@ -254,3 +254,16 @@ Working version of the above example (emitting no warnings):
       .flatMap(_ => IO(input))
   }
 ```
+
+## When should I use `Dispatcher` versus the `IO.unsafe*` methods?
+
+It is almost always correct to prefer [Dispatcher](std/dispatcher.md) over the various `IO.unsafe*` methods (e.g. `IO.unsafeRunSync`). There are a few practical reasons for this:
+
+1. `IO.unsafeRun*` has to do extra set-up every time it is used, e.g. registering fatal error handlers, while a Dispatcher is backed by an already running "warm" fiber.
+3. A dispatcher has a scope / lifecycle i.e. it is a Resource[F, Dispatcher[F]]. You can be confident that tasks are not being leaked after the dispatcher has been closed.
+2. You can have a dispatcher in a generic effect `F[_]` i.e. `Dispatcher[F]`.
+
+The `IO.unsafe*` methods should only be used in a few places:
+
+1. Test or demo code snippets where there is little value doing a full setup.
+2. Initialization of an application where `IOApp` cannot be used. In this case, you should obtain a dispatcher during this setup process, that you can then use for all subsequent operations.
