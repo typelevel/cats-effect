@@ -3,25 +3,31 @@ id: faq
 title: FAQ
 ---
 
-## What Imports do I need?
+## What imports do I need?
 
 Generally, it is advisable to import `cats.effect.IO` explicitly when you need it. Java 25 introduced `java.lang.IO`, an object containing some static utility functions for reading or printing to the console.
 
 <https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html>
 
-Scala includes all definitions from `java.lang` in the default namespace. This conflicting definition of `IO` can cause some confusion and may prevent your editor or IDE from recognizing the need to import `cats.effect.IO` (or reference it in a package-qualified form). If you see an error message like, `IO does not take type parameters` or `value unit is not a member of object IO`, the compiler may be referencing `java.lang.IO` instead. To fix it, you have a few options.
+Scala includes all definitions from `java.lang` in the default namespace. This conflicting definition of `IO` can cause some confusion and may prevent your editor or IDE from recognizing the need to import `cats.effect.IO` (or reference it in a package-qualified form). If you see an error message like, `IO does not take type parameters` or `value unit is not a member of object IO`, the compiler may be referencing `java.lang.IO` instead. 
 
-1. Import `cats.effect.IO` at the top of your file
+To fix it, import `cats.effect.IO` at the top of your file:
 
     ```scala
     import cats.effect.IO
     ```
 
-2. Use `cats.effect.IO` in a package-qualified form
+If you need to also reference `java.lang.IO`, you can alias one or both of the `IO`s:
 
-    ```scala
-    cats.effect.IO.println("hello")
-    ```
+```scala
+// Scala 3
+import cats.effect.IO as CatsIO
+import java.lang.IO as JavaIO
+
+// Scala 2
+import cats.effect.{IO => CatsIO}
+import java.lang.{IO => JavaIO}
+```
 
 ## How do I use Scala CLI with Cats Effect?
 
