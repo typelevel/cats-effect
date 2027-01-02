@@ -32,14 +32,15 @@ import Platform.static
  * `waitingSentinel` is private, so that can also be differentiated from a result (by object
  * identity).
  *
- * `wasFinalizing` and `handle` are published in terms of the `suspended` atomic variable in
- * `IOFiber`
+ * `pending` indicates whether a waiting `get` can still be resumed. `handle` is published in
+ * terms of the `suspended` atomic variable in `IOFiber`.
  */
-private final class ContState(var wasFinalizing: Boolean)
-    extends AtomicReference[Either[Throwable, Any]] {
+private final class ContState extends AtomicReference[Either[Throwable, Any]] {
 
   val waiting: Either[Throwable, Any] =
     ContState.waitingSentinel // this is just a reference to the sentinel
+
+  @volatile var pending: Boolean = false
 
   var handle: WeakBag.Handle = _
 }

@@ -16,6 +16,7 @@
 
 package cats.effect
 
+import cats.data.OptionT
 import cats.effect.implicits._
 import cats.effect.laws.AsyncTests
 import cats.effect.testkit.{TestContext, TestControl}
@@ -499,6 +500,59 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
     assertCompleteAs(test, ())
   }
 
+  ticked("fibers - startAttached returns the result of fb and cancels fa") { implicit ticker =>
+    val test = for {
+      started <- IO.deferred[Unit]
+      cancelled <- IO.deferred[Unit]
+      result <- IO
+        .uncancelable { poll =>
+          started.complete(()) *> poll(IO.never[Unit]).onCancel(cancelled.complete(()).void)
+        }
+        .startAttached(_ => started.get *> IO.pure(42))
+      _ <- cancelled.get
+    } yield result
+
+    assertCompleteAs(test, 42)
+  }
+
+  ticked("fibers - startAttached cancels fa when the parent fiber is canceled") {
+    implicit ticker =>
+      val test = for {
+        started <- IO.deferred[Unit]
+        cancelled <- IO.deferred[Unit]
+        parent <- IO
+          .uncancelable { poll =>
+            started.complete(()) *> poll(IO.never[Unit]).onCancel(cancelled.complete(()).void)
+          }
+          .startAttached(_ => IO.never)
+          .start
+        _ <- IO.sleep(1.milli)
+        _ <- parent.cancel
+        _ <- cancelled.get
+      } yield ()
+
+      assertCompleteAs(test, ())
+  }
+
+  ticked("fibers - startAttached cancels fa before fb when the parent fiber is canceled") {
+    implicit ticker =>
+      val test = for {
+        started <- IO.deferred[Unit]
+        order <- IO.ref(List.empty[String])
+        fiber <- IO
+          .uncancelable { poll =>
+            started.complete(()) *> poll(IO.never[Unit]).onCancel(order.update(_ :+ "fa"))
+          }
+          .startAttached(_ => IO.never.onCancel(order.update(_ :+ "fb")))
+          .start
+        _ <- IO.sleep(1.milli)
+        _ <- fiber.cancel
+        result <- order.get
+      } yield result
+
+      assertCompleteAs(test, List("fa", "fb"))
+  }
+
   //
   // asyncCheckAttempt
   //
@@ -674,6 +728,49 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
   }
 
   //
+  // asyncCheckAttemptGracefulCancel and asyncGracefulCancel
+  //
+
+  ticked("asyncCheckAttemptGracefulCancel - return immediate result") { implicit ticker =>
+    assertCompleteAs(IO.asyncCheckAttemptGracefulCancel[Int](_ => IO.pure(Right(42))), 42)
+  }
+
+  ticked("asyncGracefulCancel - resume from callback") { implicit ticker =>
+    assertCompleteAs(IO.asyncGracefulCancel[Int](cb => IO(cb(Right(42))).as(Some(IO.unit))), 42)
+  }
+
+  real("asyncGracefulCancel - continuation prompts the async operation to finish") {
+    for {
+      registered <- Deferred[IO, Unit]
+      fiber <- Async[IO]
+        .asyncGracefulCancel[Int] { cb =>
+          registered.complete(()) *> IO.pure(Some(IO(cb(Right(42)))))
+        }
+        .start
+      _ <- registered.get
+      _ <- fiber.cancel
+      outcome <- fiber.join
+      _ <- outcome match {
+        case Outcome.Succeeded(value) =>
+          value.flatMap(result => IO(assertEquals(result, 42)))
+        case other => IO(fail(s"Expected successful recovery, got $other"))
+      }
+    } yield ()
+  }
+
+  ticked("asyncCheckAttemptGracefulCancel - remain uncancelable without a handler") {
+    implicit ticker =>
+      val t = IO.asyncCheckAttemptGracefulCancel[Int] { _ => IO.pure(Left(None)) }
+      val test = for {
+        fiber <- t.start
+        _ <- IO(ticker.ctx.tick())
+        _ <- fiber.cancel
+      } yield ()
+
+      assertNonTerminate(test)
+  }
+
+  //
   // async
   //
 
@@ -814,6 +911,176 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
       IO.uncancelable(p => IO.canceled >> p(IO.unit).guarantee(IO.unit)).start.flatMap(_.join)
 
     assertCompleteAs(ioa, Outcome.canceled[IO, Throwable, Unit])
+  }
+
+  ticked("cancelation - graceful - continue from a polled effect and complete") {
+    implicit ticker =>
+      val test = for {
+        fiber <- IO.uncancelable { poll =>
+          poll(IO.never[Int]).onCancelGraceful(IO.pure(42))
+        }.start
+        _ <- IO(ticker.ctx.tickAll())
+        _ <- fiber.cancel
+        outcome <- fiber.join
+        _ <- outcome match {
+          case Outcome.Succeeded(value) => value.flatMap(result => IO(assertEquals(result, 42)))
+          case other => IO(fail(s"Expected successful outcome, got $other"))
+        }
+      } yield ()
+
+      assertCompleteAs(test, ())
+  }
+
+  ticked("cancelation - graceful - propagate failure from a recovery handler") {
+    implicit ticker =>
+      val failure = new RuntimeException("recovery failed")
+
+      val test = for {
+        fiber <- IO.uncancelable { poll =>
+          poll(IO.never[Int])
+            .onCancelGraceful(IO.raiseError[Int](failure))
+            .handleErrorWith(error => IO.pure(if (error eq failure) 42 else -1))
+        }.start
+        _ <- IO(ticker.ctx.tickAll())
+        _ <- fiber.cancel
+        outcome <- fiber.join
+        _ <- outcome match {
+          case Outcome.Succeeded(result) => result.flatMap(value => IO(assertEquals(value, 42)))
+          case other => IO(fail(s"Expected recovered error outcome, got $other"))
+        }
+      } yield ()
+      assertCompleteAs(test, ())
+  }
+
+  ticked("cancelation - graceful - cancel after error recovery") { implicit ticker =>
+    val failure = new RuntimeException("recovery failed")
+    var errorHandled = false
+    var finalized = false
+
+    val test = IO
+      .uncancelable { poll => poll(IO.canceled).onCancelGraceful(IO.raiseError[Unit](failure)) }
+      .handleErrorWith(_ => IO { errorHandled = true })
+      .onCancel(IO { finalized = true })
+
+    assertSelfCancel(test)
+    assert(!errorHandled)
+    assert(finalized)
+  }
+
+  ticked(
+    "cancelation - graceful - recover from a polled cancel and subsequently cancel again") {
+    implicit ticker =>
+      val test = for {
+        events <- Ref[IO].of(List.empty[String])
+        fiber <- (IO.uncancelable { poll =>
+          poll(IO.never[Int])
+            .onCancelGraceful(IO.pure(42))
+            .flatMap(value => events.update(_ :+ s"recovered:$value"))
+        } *> IO.cede).onCancel(events.update(_ :+ "outer")).start
+        _ <- IO(ticker.ctx.tickAll())
+        _ <- fiber.cancel
+        outcome <- fiber.join
+        observed <- events.get
+        _ <- IO {
+          assert(outcome.isCanceled)
+          assertEquals(observed, List("recovered:42", "outer"))
+        }
+      } yield ()
+      assertCompleteAs(test, ())
+  }
+
+  ticked("cancelation - graceful - widen the recovered result type") { implicit ticker =>
+    val test = for {
+      fiber <- IO.uncancelable { poll =>
+        poll(IO.never[Some[Int]]).onCancelGraceful(IO.pure(None: Option[Int]))
+      }.start
+      _ <- IO(ticker.ctx.tickAll())
+      _ <- fiber.cancel
+      outcome <- fiber.join
+      _ <- outcome match {
+        case Outcome.Succeeded(value) => value.flatMap(result => IO(assertEquals(result, None)))
+        case other => IO(fail(s"Expected successful outcome, got $other"))
+      }
+    } yield ()
+
+    assertCompleteAs(test, ())
+  }
+
+  ticked("cancelation - graceful - MonadCancel onCancelGraceful is derived for OptionT") {
+    implicit ticker =>
+      val F = MonadCancel[OptionT[IO, *], Throwable]
+
+      val test = for {
+        fiber <- F
+          .uncancelable { poll =>
+            poll(OptionT(IO.never[Option[Int]]))
+              .onCancelGraceful(OptionT[IO, Int](IO.pure(Some(42))))
+          }
+          .value
+          .start
+        _ <- IO(ticker.ctx.tickAll())
+        _ <- fiber.cancel
+        outcome <- fiber.join
+        _ <- outcome match {
+          case Outcome.Succeeded(result) =>
+            result.flatMap(value => IO(assertEquals(value, Some(42))))
+          case other => IO(fail(s"Expected successful outcome, got $other"))
+        }
+      } yield ()
+
+      assertCompleteAs(test, ())
+  }
+
+  ticked("cancelation - graceful - wait for termination after recovering") { implicit ticker =>
+    val test = for {
+      recovered <- Deferred[IO, Unit]
+      release <- Deferred[IO, Unit]
+      fiber <- IO.uncancelable { poll =>
+        poll(IO.never[Int])
+          .onCancelGraceful(IO.pure(42))
+          .flatMap(_ => recovered.complete(()) *> release.get)
+      }.start
+      _ <- IO(ticker.ctx.tickAll())
+      canceler <- fiber.cancel.start
+      _ <- recovered.get
+      race <- IO.race(canceler.join, IO.sleep(10.millis))
+      _ <- race match {
+        case Left(_) =>
+          IO.raiseError(new AssertionError("cancel returned before fiber terminated"))
+        case Right(_) => IO.unit
+      }
+      _ <- release.complete(())
+      cancelOutcome <- canceler.join
+      outcome <- fiber.join
+      _ <- IO {
+        assert(cancelOutcome.isSuccess)
+        assert(outcome.isSuccess || outcome.isCanceled)
+      }
+    } yield ()
+
+    assertCompleteAs(test, ())
+  }
+
+  ticked("cancelation - graceful - continue unwinding when a recovery handler self-cancels") {
+    implicit ticker =>
+      val test = for {
+        events <- Ref[IO].of(List.empty[String])
+        fiber <- (IO.uncancelable { poll =>
+          poll(IO.never[Int])
+            .onCancel(events.update(_ :+ "inner"))
+            .onCancelGraceful(events.update(_ :+ "recover") *> IO.canceled *> IO.pure(-1))
+        } *> IO.cede).onCancel(events.update(_ :+ "outer")).start
+        _ <- IO(ticker.ctx.tickAll())
+        _ <- fiber.cancel
+        outcome <- fiber.join
+        observed <- events.get
+        _ <- IO {
+          assert(outcome.isCanceled)
+          assertEquals(observed, List("inner", "recover", "outer"))
+        }
+      } yield ()
+
+      assertCompleteAs(test, ())
   }
 
   real("async - invoke multiple joins on fiber completion") {
@@ -1104,6 +1371,34 @@ class IOSuite extends BaseScalaCheckSuite with DisciplineSuite with IOPlatformSu
 
       result <- IO(assert((end - start) < 5.seconds))
     } yield result
+  }
+
+  real("racePair completes when canceled") {
+    for {
+      started <- IO.deferred[Unit]
+      racingFiber <- IO
+        .racePair(
+          IO.deferred[Unit]
+            .flatMap(complete =>
+              IO.uncancelable(poll =>
+                started.complete(()) *> poll(complete.get).onCancelGraceful(
+                  complete.complete(()) *> complete.get))),
+          IO.never.as(())
+        )
+        .start
+      _ <- started.get
+      _ <- racingFiber.cancel
+      outcome <- racingFiber.join
+    } yield assert(outcome.isSuccess, s"racing fiber was unable to complete, was $outcome")
+  }
+
+  real("racePair - nested timeouts racing completion never hang") {
+    IO.sleep(1.nanosecond)
+      .timeout(1.nanosecond)
+      .timeout(1.nanosecond)
+      .attempt
+      .void
+      .replicateA_(if (isJVM) 1000 else 5)
   }
 
   // a second `get` in a finalizer must not miss a callback that races with cancelation
