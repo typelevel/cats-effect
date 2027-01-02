@@ -3,27 +3,33 @@ id: faq
 title: FAQ
 ---
 
-## Imports
+## What imports do I need?
 
 Generally, it is advisable to import `cats.effect.IO` explicitly when you need it. Java 25 introduced `java.lang.IO`, an object containing some static utility functions for reading or printing to the console.
 
 <https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html>
 
-Scala includes all definitions from `java.lang` in the default namespace. This conflicting definition of `IO` can cause some confusion and may prevent your editor or IDE from recognizing the need to import `cats.effect.IO` (or reference it in a package-qualified form). If you see an error message like, `IO does not take type parameters` or `value unit is not a member of object IO`, the compiler may be referencing `java.lang.IO` instead. To fix it, you have a few options.
+Scala includes all definitions from `java.lang` in the default namespace. This conflicting definition of `IO` can cause some confusion and may prevent your editor or IDE from recognizing the need to import `cats.effect.IO` (or reference it in a package-qualified form). If you see an error message like, `IO does not take type parameters` or `value unit is not a member of object IO`, the compiler may be referencing `java.lang.IO` instead. 
 
-### Import `cats.effect.IO` at the top of your file
+To fix it, import `cats.effect.IO` at the top of your file:
+
+    ```scala
+    import cats.effect.IO
+    ```
+
+If you need to also reference `java.lang.IO`, you can alias one or both of the `IO`s:
 
 ```scala
-import cats.effect.IO
+// Scala 3
+import cats.effect.IO as CatsIO
+import java.lang.IO as JavaIO
+
+// Scala 2
+import cats.effect.{IO => CatsIO}
+import java.lang.{IO => JavaIO}
 ```
 
-### Use `cats.effect.IO` in a package-qualified form
-
-```scala
-cats.effect.IO.println("hello")
-```
-
-## Scala CLI
+## How do I use Scala CLI with Cats Effect?
 
 [Scala CLI](https://scala-cli.virtuslab.org/) can run both `.sc` files and `.scala` files. `.sc` files allow definitions at the top level and a main method is synthesized to run it. Unfortunately this does not work well with `IO#unsafeRunSync`. You should put your cats-effect code inside the `run` method of an `IOApp` and save it as a `.scala` file instead.
 
@@ -43,33 +49,7 @@ $ scala-cli Hello.scala
 Hello world
 ```
 
-### Native Image Example
-
-[Scala CLI](https://scala-cli.virtuslab.org/) can be leveraged to produce a native-image executable using the [package command](https://scala-cli.virtuslab.org/docs/commands/package#native-image):
-
-```sh
-$ scala-cli package --native-image --graalvm-version 22.1.0 -f Hello.scala -- --no-fallback
-[...]
-$ ./HelloWorld
-Hello world
-```
-
-> Note: GraalVm Native Image > 21.0.0 and `--no-fallback` are mandatory: see [here](core/native-image.md) for details
-
-### Scala Native Example
-
-[Scala CLI](https://scala-cli.virtuslab.org/) can be leveraged to produce a [Scala Native](https://github.com/scala-native/scala-native) executable using the [package command](https://scala-cli.virtuslab.org/docs/commands/package/#scala-native):
-
-```sh
-$ scala-cli package --native Hello.scala
-[...]
-$ ./HelloWorld
-Hello world
-```
-
-See [here](core/scala-native.md) for details.
-
-## How can I loop over a collection inside of `IO`?
+## How do I loop over a collection inside of `IO`?
 
 `traverse`!
 
@@ -153,7 +133,7 @@ So in this case, the intermediate `IO(...)` is highly likely to run on a blockin
 
 Note that this is just a specific example to demonstrate why running an non-blocking `IO(...)` on a blocking thread can be beneficial, but it is not the only situation in which you may observe this behavior.
 
-## Dealing with Starvation
+## How do I deal with starvation warnings?
 
 Cats Effect 3.4.0 introduced a default-enabled *starvation checker*, which produces warnings like the following:
 
@@ -276,4 +256,51 @@ Working version of the above example (emitting no warnings):
     IO.println(input)
       .flatMap(_ => IO(input))
   }
+```
+
+## When should I use `Dispatcher` versus the `IO.unsafe*` methods?
+
+It is almost always correct to prefer [Dispatcher](std/dispatcher.md) over the various `IO.unsafe*` methods (e.g. `IO.unsafeRunSync`). There are a few practical reasons for this:
+
+1. `IO.unsafeRun*` has to do extra set-up every time it is used, e.g. registering fatal error handlers, while a Dispatcher is backed by an already running "warm" fiber.
+3. A dispatcher has a scope / lifecycle i.e. it is a Resource[F, Dispatcher[F]]. You can be confident that tasks are not being leaked after the dispatcher has been closed.
+2. You can have a dispatcher in a generic effect `F[_]` i.e. `Dispatcher[F]`.
+
+The `IO.unsafe*` methods should only be used in a few places:
+
+1. Test or demo code snippets where there is little value doing a full setup.
+2. Initialization of an application where `IOApp` cannot be used. In this case, you should obtain a dispatcher during this setup process, that you can then use for all subsequent operations.
+
+## Why does `IO` not have `withFilter`?
+
+If you try to use an `if` with `IO` in a a for-comprehension you will get an error message like this: `value withFilter is not a member of cats.effect.IO`. For example:
+
+```scala
+for {
+  line <- IO.readLine if line.nonEmpty
+} yield line
+```
+
+`withFilter` calls are also generated by the compiler to perform destructuring in for-comprehensions. Older versions of Scala even do this for irrefutable patterns, which can lead to unexpected runtime errors if the pattern does not match. This happens most notably with tuples. For example, this fails to compile on Scala 2.12:
+
+
+```scala
+for {
+  (first, second) <- IO.pure(1 -> 2)
+} yield (first, second)
+```
+
+`withFilter` is intended to work with monadic container types where is makes sense to remove elements from them (e.g. `Option`, or `List`). There is no way `IO` could implement this method other than throwing an exception or canceling. Instead, use types or combinators that better represent their program flow:
+
+```scala
+IO.readLine.map { line => line.some.filter(_.nonEmpty) }
+```
+
+If you really want to raise an exception when the line is empty, you can use `IO.raiseWhen` to provide a specific exception type:
+
+```scala
+for {
+  line <- IO.readLine
+  _ <- IO.raiseWhen(line.isEmpty)(new RuntimeException("Empty line"))
+} yield line
 ```
