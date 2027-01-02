@@ -42,7 +42,7 @@ private[effect] abstract class IOFiberPlatform[A] extends AtomicBoolean(false) {
 
     // we grab this here rather than in the instance to avoid bloating IOFiber's object header
     val RightUnit = IOFiber.RightUnit
-    val noResult = new Object
+    val canceled = new Object
 
     IO.asyncGracefulCancel[Any] { nextCb =>
       for {
@@ -81,7 +81,8 @@ private[effect] abstract class IOFiberPlatform[A] extends AtomicBoolean(false) {
 
                   back
                 } catch {
-                  case t if InterruptThrowable(t) => null
+                  case t if InterruptThrowable(t) =>
+                    null
                 } finally {
                   canInterrupt.tryAcquire()
                   done.set(true)
@@ -103,7 +104,7 @@ private[effect] abstract class IOFiberPlatform[A] extends AtomicBoolean(false) {
                 }
 
               if (interrupted.get()) {
-                nextCb(Right(noResult))
+                nextCb(Right(canceled))
               } else if (result != null) {
                 nextCb(result)
               }
@@ -180,7 +181,7 @@ private[effect] abstract class IOFiberPlatform[A] extends AtomicBoolean(false) {
         }
       }
     }.flatMap {
-      case `noResult` => IO.canceled
+      case `canceled` => IO.canceled
       case result => IO.pure(result)
     }
   }
