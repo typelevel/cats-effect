@@ -49,9 +49,6 @@ $ scala-cli Hello.scala
 Hello world
 ```
 
-
-See [here](core/scala-native.md) for details.
-
 ## How do I loop over a collection inside of `IO`?
 
 `traverse`!
