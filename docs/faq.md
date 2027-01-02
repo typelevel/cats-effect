@@ -3,7 +3,7 @@ id: faq
 title: FAQ
 ---
 
-## Imports
+## What Imports do I need?
 
 Generally, it is advisable to import `cats.effect.IO` explicitly when you need it. Java 25 introduced `java.lang.IO`, an object containing some static utility functions for reading or printing to the console.
 
@@ -11,19 +11,19 @@ Generally, it is advisable to import `cats.effect.IO` explicitly when you need i
 
 Scala includes all definitions from `java.lang` in the default namespace. This conflicting definition of `IO` can cause some confusion and may prevent your editor or IDE from recognizing the need to import `cats.effect.IO` (or reference it in a package-qualified form). If you see an error message like, `IO does not take type parameters` or `value unit is not a member of object IO`, the compiler may be referencing `java.lang.IO` instead. To fix it, you have a few options.
 
-### Import `cats.effect.IO` at the top of your file
+1. Import `cats.effect.IO` at the top of your file
 
-```scala
-import cats.effect.IO
-```
+    ```scala
+    import cats.effect.IO
+    ```
 
-### Use `cats.effect.IO` in a package-qualified form
+2. Use `cats.effect.IO` in a package-qualified form
 
-```scala
-cats.effect.IO.println("hello")
-```
+    ```scala
+    cats.effect.IO.println("hello")
+    ```
 
-## Scala CLI
+## How do I use Scala CLI with Cats Effect?
 
 [Scala CLI](https://scala-cli.virtuslab.org/) can run both `.sc` files and `.scala` files. `.sc` files allow definitions at the top level and a main method is synthesized to run it. Unfortunately this does not work well with `IO#unsafeRunSync`. You should put your cats-effect code inside the `run` method of an `IOApp` and save it as a `.scala` file instead.
 
@@ -43,33 +43,10 @@ $ scala-cli Hello.scala
 Hello world
 ```
 
-### Native Image Example
-
-[Scala CLI](https://scala-cli.virtuslab.org/) can be leveraged to produce a native-image executable using the [package command](https://scala-cli.virtuslab.org/docs/commands/package#native-image):
-
-```sh
-$ scala-cli package --native-image --graalvm-version 22.1.0 -f Hello.scala -- --no-fallback
-[...]
-$ ./HelloWorld
-Hello world
-```
-
-> Note: GraalVm Native Image > 21.0.0 and `--no-fallback` are mandatory: see [here](core/native-image.md) for details
-
-### Scala Native Example
-
-[Scala CLI](https://scala-cli.virtuslab.org/) can be leveraged to produce a [Scala Native](https://github.com/scala-native/scala-native) executable using the [package command](https://scala-cli.virtuslab.org/docs/commands/package/#scala-native):
-
-```sh
-$ scala-cli package --native Hello.scala
-[...]
-$ ./HelloWorld
-Hello world
-```
 
 See [here](core/scala-native.md) for details.
 
-## How can I loop over a collection inside of `IO`?
+## How do I loop over a collection inside of `IO`?
 
 `traverse`!
 
@@ -153,7 +130,7 @@ So in this case, the intermediate `IO(...)` is highly likely to run on a blockin
 
 Note that this is just a specific example to demonstrate why running an non-blocking `IO(...)` on a blocking thread can be beneficial, but it is not the only situation in which you may observe this behavior.
 
-## Dealing with Starvation
+## How do I deal with starvation warnings?
 
 Cats Effect 3.4.0 introduced a default-enabled *starvation checker*, which produces warnings like the following:
 
