@@ -194,4 +194,4 @@ Self-cancelation is intended for use-cases such as [supervisor nets](https://erl
 
 Concurrently running operations, such as other `Fiber`s can potentially complete after we signal them to cancel. If we just use `onCancel` to clean up such operations, we may lose data. 
 
-To handle these cases, `onCancelGraceful` should be used instead. This method let's the fiber temporarily recover from cancelation to cancel the concurrent operation and get its result. This operation is only while cancellation is masked. Cancellation continues as soon as the fiber is unmasked again.
+To handle these cases, `onCancelGraceful` should be used instead. This method let's the fiber temporarily recover from cancelation in a masked region to cancel the concurrent operation and get its result. Cancellation continues as soon as the fiber is unmasked again.
